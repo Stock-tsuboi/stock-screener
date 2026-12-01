@@ -2273,7 +2273,7 @@ class StockScreener:
             
             log_trade_result("全候補", validation_meta)
 
-            for top_n in [10, 20]:
+            for top_n in [5, 10, 20]:
                 trade_top = ranked_meta.groupby(
                     "Date",
                     sort=False
