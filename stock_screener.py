@@ -2178,6 +2178,135 @@ class StockScreener:
                         f"10日損切率={period_avg['10日損切率']:.2%}"
                     )
 
+            # ===== 本番条件通過銘柄・選定順位の比較 =====
+
+            strict_ev_top5_days = []
+            strict_prob_top5_days = []
+            bull_prob_top5_days = []
+
+            for date, day_data in validation_meta.groupby("Date"):
+
+                max_prob = day_data["Predicted_Probability"].max()
+
+                base_threshold = (
+                    Config.THRESHOLD_NORMAL
+                    if day_data["N225_Above_SMA75"].iloc[0]
+                    else Config.THRESHOLD_STRICT
+                )
+
+                adjusted_threshold = (
+                    min(
+                        base_threshold,
+                        max_prob * Config.DYNAMIC_THRESHOLD_RATIO
+                    )
+                    if max_prob > Config.DYNAMIC_THRESHOLD_TRIGGER
+                    else base_threshold
+                )
+
+                cond_tech = (
+                    (day_data["VolRatio"] > Config.TECH_VOLRATIO_MIN)
+                    & (day_data["VolVCP"] < Config.TECH_VOLVCP_MAX)
+                    & day_data["Bias25"].between(
+                        Config.TECH_BIAS25_MIN,
+                        Config.TECH_BIAS25_MAX
+                    )
+                )
+
+                cond_slope = (
+                    day_data["Slope20"] > (
+                        Config.SLOPE20_RELAXED
+                        if max_prob > Config.HIGH_PROB_RELAX
+                        else Config.SLOPE20_MIN
+                    )
+                )
+
+                eligible = day_data[
+                    (day_data["Predicted_Probability"] >= adjusted_threshold)
+                    & cond_tech
+                    & cond_slope
+                    & ~day_data["CondSell"]
+                    & (day_data["EV"] > Config.EV_MIN)
+                ].copy()
+
+                if eligible.empty:
+                    continue
+
+                ev_top5 = eligible.sort_values(
+                    "EV",
+                    ascending=False
+                ).head(5)
+
+                prob_top5 = eligible.sort_values(
+                    "Predicted_Probability",
+                    ascending=False
+                ).head(5)
+
+                strict_ev_top5_days.append(ev_top5)
+                strict_prob_top5_days.append(prob_top5)
+
+                if bool(day_data["N225_Above_SMA75"].iloc[0]):
+                    bull_prob_top5_days.append(prob_top5)
+
+            if strict_ev_top5_days:
+                strict_ev_top5 = pd.concat(
+                    strict_ev_top5_days,
+                    ignore_index=True
+                )
+                log_trade_result(
+                    "本番条件通過・EV順上位5",
+                    strict_ev_top5
+                )
+
+            if strict_prob_top5_days:
+                strict_prob_top5 = pd.concat(
+                    strict_prob_top5_days,
+                    ignore_index=True
+                )
+                log_trade_result(
+                    "本番条件通過・AI確率順上位5",
+                    strict_prob_top5
+                )
+
+            if bull_prob_top5_days:
+                bull_prob_top5 = pd.concat(
+                    bull_prob_top5_days,
+                    ignore_index=True
+                )
+
+                all_dates = pd.Index(
+                    sorted(validation_meta["Date"].unique()),
+                    name="Date"
+                )
+
+                no_trade_daily = bull_prob_top5.groupby(
+                    "Date"
+                ).agg(**trade_daily_agg).reindex(
+                    all_dates,
+                    fill_value=0
+                )
+
+                no_trade_avg = no_trade_daily.mean()
+
+                bear_days = (
+                    validation_meta.groupby("Date")[
+                        "N225_Above_SMA75"
+                    ].first() == False
+                ).sum()
+
+                logger.info(
+                    "【実売買想定・強気相場のみAI確率順上位5】"
+                    f"検証日数={len(no_trade_daily)} "
+                    f"弱気相場取引停止日数={bear_days} "
+                    f"5日平均損益={no_trade_avg['5日平均損益']:.2%} "
+                    f"5日勝率={no_trade_avg['5日勝率']:.2%} "
+                    f"5日損切率={no_trade_avg['5日損切率']:.2%} "
+                    f"10日平均損益={no_trade_avg['10日平均損益']:.2%} "
+                    f"10日勝率={no_trade_avg['10日勝率']:.2%} "
+                    f"10日損切率={no_trade_avg['10日損切率']:.2%}"
+                )
+
+            # ===== 本番条件通過銘柄・選定順位の比較ここまで =====
+            
             # 本番と同じ条件で選定した銘柄の実売買成績
             if not live_selected_meta.empty:
                 log_trade_result(
