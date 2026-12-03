@@ -2305,6 +2305,28 @@ class StockScreener:
                     f"10日損切率={no_trade_avg['10日損切率']:.2%}"
                 )
 
+            # 強気相場のみAI確率順上位5の期間別成績
+                period_indices = np.array_split(
+                    np.arange(len(no_trade_daily)), 3
+                )
+
+                for period_no, indices in enumerate(period_indices, 1):
+                    period_data = no_trade_daily.iloc[indices]
+
+                    if period_data.empty:
+                        continue
+
+                    period_avg = period_data.mean()
+
+                    logger.info(
+                        f"【強気相場のみAI確率順上位5・期間{period_no}】"
+                        f"日数={len(period_data)} "
+                        f"開始={period_data.index.min():%Y-%m-%d} "
+                        f"終了={period_data.index.max():%Y-%m-%d} "
+                        f"5日平均損益={period_avg['5日平均損益']:.2%} "
+                        f"10日平均損益={period_avg['10日平均損益']:.2%}"
+                    )
+            
             # ===== 本番条件通過銘柄・選定順位の比較ここまで =====
             
             # 本番と同じ条件で選定した銘柄の実売買成績
