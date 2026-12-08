@@ -2645,6 +2645,7 @@ class StockScreener:
             )
             # ★ここまで追加
             
+            self.model.target_version = 2
             joblib.dump(self.model, Config.MODEL_PATH)
             logger.info("モデルの学習と保存が完了しました。")
         else:
