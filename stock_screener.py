@@ -600,12 +600,18 @@ class FeatureFactory:
         「出来高が静かな状態（仕込み時）から5日以内に急騰したケース」のみを正解と定義します。
         これにより、爆上げした後の銘柄ではなく、爆上げ前の予兆を学習させます。
         """
-        # 未来の最大上昇ポテンシャル（明日から5日間の高値）
-        indexer = pd.api.indexers.FixedForwardWindowIndexer(window_size=5)
-        future_max = df["High"].shift(-1).rolling(window=indexer, min_periods=5).max()
-        future_gain = future_max / df["Close"] - 1
+        # 実際の購入価格：翌営業日の始値
+        entry_price = df["Open"].shift(-1)
 
-        # 未来10営業日以内の最大上昇率
+        # 翌営業日から5営業日以内の最大上昇率
+        indexer = pd.api.indexers.FixedForwardWindowIndexer(window_size=5)
+        future_max = df["High"].shift(-1).rolling(
+            window=indexer,
+            min_periods=5
+        ).max()
+        future_gain = future_max / entry_price - 1
+
+        # 翌営業日から10営業日以内の最大上昇率
         indexer10 = pd.api.indexers.FixedForwardWindowIndexer(
             window_size=10
         )
@@ -613,27 +619,29 @@ class FeatureFactory:
             window=indexer10,
             min_periods=10
         ).max()
-        future_gain10 = future_max10 / df["Close"] - 1
+        future_gain10 = future_max10 / entry_price - 1
 
-        # ★★★ここを追加★★★
+        # 購入から5営業日後の終値リターン
         future_close5 = df["Close"].shift(-5)
-        future_close_gain = future_close5 / df["Close"] - 1
-        # ★★★★★★★★★★
-       
-        # 未来の最大ドローダウン（明日から5日間の安値）
-        future_min = df["Low"].shift(-1).rolling(window=indexer, min_periods=5).min()
-        future_drawdown = future_min / df["Close"] - 1
+        future_close_gain = future_close5 / entry_price - 1
 
-        # 未来10営業日以内の最大下落率
+        # 購入から5営業日以内の最大下落率
+        future_min = df["Low"].shift(-1).rolling(
+            window=indexer,
+            min_periods=5
+        ).min()
+        future_drawdown = future_min / entry_price - 1
+
+        # 購入から10営業日以内の最大下落率
         future_min10 = df["Low"].shift(-1).rolling(
             window=indexer10,
             min_periods=10
         ).min()
-        future_drawdown10 = future_min10 / df["Close"] - 1
+        future_drawdown10 = future_min10 / entry_price - 1
 
-        # 10日先の持続性を確認（初動重視）
-        future_10d_gain = df["Close"].shift(-10) / df["Close"] - 1
-
+        # 購入から10営業日後の終値リターン
+        future_10d_gain = df["Close"].shift(-10) / entry_price - 1
+        
         # ★★★ここを追加★★★
         future_close5 = df["Close"].shift(-5)
         future_close_gain = future_close5 / df["Close"] - 1
