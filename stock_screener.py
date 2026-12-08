@@ -1469,6 +1469,10 @@ class StockScreener:
         else:
             try:
                 self.model = joblib.load(Config.MODEL_PATH)
+                if getattr(self.model, "target_version", 0) != 2:
+                    need_training = True
+                    reason = "教師ラベル仕様変更（翌営業日始値基準）"
+                    logger.warning(reason)
                 # 保存から一定期間経過したら再学習
                 if (
                     datetime.now()
