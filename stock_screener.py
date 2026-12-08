@@ -634,6 +634,25 @@ class FeatureFactory:
         # 10日先の持続性を確認（初動重視）
         future_10d_gain = df["Close"].shift(-10) / df["Close"] - 1
 
+        # ★★★ここを追加★★★
+        future_close5 = df["Close"].shift(-5)
+        future_close_gain = future_close5 / df["Close"] - 1
+        # ★★★★★★★★★★
+       
+        # 未来の最大ドローダウン（明日から5日間の安値）
+        future_min = df["Low"].shift(-1).rolling(window=indexer, min_periods=5).min()
+        future_drawdown = future_min / df["Close"] - 1
+
+        # 未来10営業日以内の最大下落率
+        future_min10 = df["Low"].shift(-1).rolling(
+            window=indexer10,
+            min_periods=10
+        ).min()
+        future_drawdown10 = future_min10 / df["Close"] - 1
+
+        # 10日先の持続性を確認（初動重視）
+        future_10d_gain = df["Close"].shift(-10) / df["Close"] - 1
+
         # ===== 翌営業日始値買い・ATR損切りバックテスト =====
         def calc_stop_backtest(horizon):
             entry_price = df["Open"].shift(-1)
