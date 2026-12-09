@@ -2235,6 +2235,15 @@ class StockScreener:
                         Config.TECH_BIAS25_MIN,
                         Config.TECH_BIAS25_MAX
                     )
+                    & day_data["ret5"].between(
+                        Config.PRECURSOR_RET5_MIN,
+                        Config.PRECURSOR_RET5_MAX
+                    )
+                    & (day_data["Slope20"] > Config.SETUP_SLOPE20_MIN)
+                    & (
+                        day_data["SMA25"]
+                        <= day_data["SMA75"] * Config.SETUP_SMA75_RATIO
+                    )
                 )
 
                 cond_slope = (
