@@ -2912,6 +2912,10 @@ class StockScreener:
             (res_df["VolRatio"] > Config.TECH_VOLRATIO_MIN)
             & (res_df["VolVCP"] < Config.TECH_VOLVCP_MAX)
             & (res_df["Bias25"].between(Config.TECH_BIAS25_MIN,Config.TECH_BIAS25_MAX))
+            & (res_df["ret5"].between(
+                Config.PRECURSOR_RET5_MIN,
+                Config.PRECURSOR_RET5_MAX
+            ))
         )
         cond_slope = (
             res_df["Slope20"] > Config.SLOPE20_MIN
