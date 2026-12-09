@@ -2916,6 +2916,11 @@ class StockScreener:
                 Config.PRECURSOR_RET5_MIN,
                 Config.PRECURSOR_RET5_MAX
             ))
+            & (res_df["Slope20"] > Config.SETUP_SLOPE20_MIN)
+            & (
+                res_df["SMA25"]
+                <= res_df["SMA75"] * Config.SETUP_SMA75_RATIO
+            )
         )
         cond_slope = (
             res_df["Slope20"] > Config.SLOPE20_MIN
