@@ -1776,6 +1776,7 @@ class StockScreener:
                     "Stop_Hit_10D",
                     "Close",
                     "SMA25",
+                    "SMA75",
                     "BB_STD",
                     "Slope10",
                     "Slope20",
@@ -1788,6 +1789,7 @@ class StockScreener:
                     "RS20",
                     "RSI",
                     "ret1",
+                    "ret5",
                     "MACD_Hist"
                 ]
             ].copy()
