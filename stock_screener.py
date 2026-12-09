@@ -2051,10 +2051,7 @@ class StockScreener:
                 else:
                     potential_candidates = day_data[
                         (~day_data["IsSellSignal"])
-                        & (
-                            day_data["VolRatio"]
-                            > Config.POTENTIAL_VOL_MIN
-                        )
+                        & cond_tech
                     ].sort_values(
                         "Predicted_Probability",
                         ascending=False
