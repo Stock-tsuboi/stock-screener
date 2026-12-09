@@ -3044,7 +3044,10 @@ class StockScreener:
             logger.info("厳選条件に合致する買い銘柄が0件のため、条件を緩和して潜在候補（Potential）を抽出します。")
             
             # 売りシグナルが出ておらず、最低限の流動性がある上位5銘柄
-            cond_potential = (~res_df["is_sell_signal"]) & (res_df["VolRatio"] > Config.POTENTIAL_VOL_MIN)
+            cond_potential = (
+                (~res_df["is_sell_signal"])
+                & cond_tech
+            )
             potential_df = res_df[cond_potential].sort_values("prob", ascending=False).head(Config.POTENTIAL_TOP_N)
             
             if not potential_df.empty:
