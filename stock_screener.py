@@ -2452,7 +2452,7 @@ class StockScreener:
                                 f"本番選定銘柄・{feature_name}・{rank_label}",
                                 rank_data
                             )
-            # 日ごとの全検証対象銘柄を基準に、Slope20・Bias25の両方が下位25%の本番選定銘柄を検証
+            # 日ごとの全検証対象銘柄を基準に、特徴量を個別検証
             if not live_selected_meta.empty:
                 daily_thresholds = validation_meta.groupby(
                     "Date"
@@ -2467,37 +2467,35 @@ class StockScreener:
                     )
                 ).reset_index()
 
-                combined_data = live_selected_meta.merge(
+                feature_test_data = live_selected_meta.merge(
                     daily_thresholds,
                     on="Date",
                     how="inner"
                 )
 
-                combined_data = combined_data.dropna(
-                    subset=[
-                        "Slope20",
-                        "Bias25",
-                        "_Slope20_Q25",
-                        "_Bias25_Q25"
-                    ]
-                )
+                for feature_name, threshold_name in [
+                    ("Slope20", "_Slope20_Q25"),
+                    ("Bias25", "_Bias25_Q25")
+                ]:
+                    test_data = feature_test_data.dropna(
+                        subset=[feature_name, threshold_name]
+                    ).copy()
 
-                combined_data = combined_data[
-                    (combined_data["Slope20"] <= combined_data["_Slope20_Q25"])
-                    & (combined_data["Bias25"] <= combined_data["_Bias25_Q25"])
-                ].copy()
+                    test_data = test_data[
+                        test_data[feature_name] <= test_data[threshold_name]
+                    ].copy()
 
-                logger.info(
-                    "【本番選定銘柄・Slope20とBias25同時下位25%】"
-                    f"選定銘柄数={len(combined_data)} "
-                    f"対象日数={combined_data['Date'].nunique()}"
-                )
-
-                if not combined_data.empty:
-                    log_trade_result(
-                        "本番選定銘柄・Slope20とBias25同時下位25%",
-                        combined_data
+                    logger.info(
+                        f"【本番選定銘柄・{feature_name}単独下位25%】"
+                        f"選定銘柄数={len(test_data)} "
+                        f"対象日数={test_data['Date'].nunique()}"
                     )
+
+                    if not test_data.empty:
+                        log_trade_result(
+                            f"本番選定銘柄・{feature_name}単独下位25%",
+                            test_data
+                        )
             
             log_trade_result("全候補", validation_meta)
 
