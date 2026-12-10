@@ -2452,30 +2452,40 @@ class StockScreener:
                                 f"本番選定銘柄・{feature_name}・{rank_label}",
                                 rank_data
                             )
-            # Slope20・Bias25の両方が下位25%の銘柄を検証
+            # 日ごとの全検証対象銘柄を基準に、Slope20・Bias25の両方が下位25%の本番選定銘柄を検証
             if not live_selected_meta.empty:
-                combined_data = live_selected_meta.dropna(
-                    subset=["Slope20", "Bias25"]
-                ).copy()
-
-                combined_data["_Slope20_Rank"] = (
-                    combined_data["Slope20"].rank(
-                        method="first",
-                        pct=True
+                daily_thresholds = validation_meta.groupby(
+                    "Date"
+                ).agg(
+                    _Slope20_Q25=(
+                        "Slope20",
+                        lambda x: x.quantile(0.25)
+                    ),
+                    _Bias25_Q25=(
+                        "Bias25",
+                        lambda x: x.quantile(0.25)
                     )
+                ).reset_index()
+
+                combined_data = live_selected_meta.merge(
+                    daily_thresholds,
+                    on="Date",
+                    how="inner"
                 )
 
-                combined_data["_Bias25_Rank"] = (
-                    combined_data["Bias25"].rank(
-                        method="first",
-                        pct=True
-                    )
+                combined_data = combined_data.dropna(
+                    subset=[
+                        "Slope20",
+                        "Bias25",
+                        "_Slope20_Q25",
+                        "_Bias25_Q25"
+                    ]
                 )
 
                 combined_data = combined_data[
-                    (combined_data["_Slope20_Rank"] <= 0.25)
-                    & (combined_data["_Bias25_Rank"] <= 0.25)
-                ]
+                    (combined_data["Slope20"] <= combined_data["_Slope20_Q25"])
+                    & (combined_data["Bias25"] <= combined_data["_Bias25_Q25"])
+                ].copy()
 
                 logger.info(
                     "【本番選定銘柄・Slope20とBias25同時下位25%】"
