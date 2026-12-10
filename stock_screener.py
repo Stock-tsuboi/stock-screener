@@ -2496,6 +2496,23 @@ class StockScreener:
                             f"本番選定銘柄・{feature_name}単独下位25%",
                             test_data
                         )
+
+                        for _, row in test_data.iterrows():
+                            logger.info(
+                                f"【下位25%該当銘柄】"
+                                f"検証項目={feature_name} "
+                                f"選定日={str(row['Date'])[:10]} "
+                                f"銘柄={row['Symbol']} "
+                                f"選定経路={row['SelectionRoute']} "
+                                f"AI確率={row['Predicted_Probability']:.2%} "
+                                f"EV={row['EV']:.2%} "
+                                f"Slope20={row['Slope20']:.2%} "
+                                f"Bias25={row['Bias25']:.2%} "
+                                f"5日損益={row['Stop_Return_5D']:.2%} "
+                                f"10日損益={row['Stop_Return_10D']:.2%} "
+                                f"5日損切={row['Stop_Hit_5D']} "
+                                f"10日損切={row['Stop_Hit_10D']}"
+                            )
             
             log_trade_result("全候補", validation_meta)
 
