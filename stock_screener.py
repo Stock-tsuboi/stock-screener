@@ -2632,6 +2632,60 @@ class StockScreener:
                             f"5日損切={row['Stop_Hit_5D']} "
                             f"10日損切={row['Stop_Hit_10D']}"
                         )
+            # 日別下位25%を除外した残りの銘柄で実売買成績を比較
+            if not live_selected_meta.empty:
+                daily_comparison_base = feature_test_data.dropna(
+                    subset=[
+                        "Slope20",
+                        "_Slope20_Q25",
+                        "Bias25",
+                        "_Bias25_Q25"
+                    ]
+                ).copy()
+
+                comparison_sets = [
+                    (
+                        "除外なし",
+                        daily_comparison_base
+                    ),
+                    (
+                        "Slope20下位25%除外",
+                        daily_comparison_base[
+                            daily_comparison_base["Slope20"]
+                            > daily_comparison_base["_Slope20_Q25"]
+                        ].copy()
+                    ),
+                    (
+                        "Bias25下位25%除外",
+                        daily_comparison_base[
+                            daily_comparison_base["Bias25"]
+                            > daily_comparison_base["_Bias25_Q25"]
+                        ].copy()
+                    ),
+                    (
+                        "両方下位25%除外",
+                        daily_comparison_base[
+                            (daily_comparison_base["Slope20"]
+                             > daily_comparison_base["_Slope20_Q25"])
+                            & (daily_comparison_base["Bias25"]
+                               > daily_comparison_base["_Bias25_Q25"])
+                        ].copy()
+                    )
+                ]
+
+                for comparison_label, comparison_data in comparison_sets:
+                    logger.info(
+                        f"【日別除外比較・{comparison_label}】"
+                        f"選定銘柄数={len(comparison_data)} "
+                        f"対象日数={comparison_data['Date'].nunique()}"
+                    )
+
+                    if not comparison_data.empty:
+                        log_trade_result(
+                            f"日別除外比較・{comparison_label}",
+                            comparison_data
+                        )
+            
             log_trade_result("全候補", validation_meta)
 
             for top_n in [5, 10, 20]:
