@@ -2477,6 +2477,57 @@ class StockScreener:
                                     f"{feature_name}・{rank_label}",
                                     rank_data
                                 )
+
+            # 直近期間で下位25%を除外した場合の実売買成績を比較
+            if not live_selected_meta.empty:
+                recent_data = live_selected_meta[
+                    live_selected_meta["Date"].map(period_map) == 3
+                ].dropna(
+                    subset=["Slope20", "Bias25"]
+                ).copy()
+
+                if not recent_data.empty:
+                    recent_data["_SlopeRank"] = recent_data[
+                        "Slope20"
+                    ].rank(method="first", pct=True)
+
+                    recent_data["_BiasRank"] = recent_data[
+                        "Bias25"
+                    ].rank(method="first", pct=True)
+
+                    log_trade_result(
+                        "本番選定銘柄・期間3・除外なし",
+                        recent_data
+                    )
+
+                    slope_excluded = recent_data[
+                        recent_data["_SlopeRank"] > 0.25
+                    ].copy()
+
+                    bias_excluded = recent_data[
+                        recent_data["_BiasRank"] > 0.25
+                    ].copy()
+
+                    both_excluded = recent_data[
+                        (recent_data["_SlopeRank"] > 0.25)
+                        & (recent_data["_BiasRank"] > 0.25)
+                    ].copy()
+
+                    log_trade_result(
+                        "本番選定銘柄・期間3・Slope20下位25%除外",
+                        slope_excluded
+                    )
+
+                    log_trade_result(
+                        "本番選定銘柄・期間3・Bias25下位25%除外",
+                        bias_excluded
+                    )
+
+                    log_trade_result(
+                        "本番選定銘柄・期間3・両方下位25%除外",
+                        both_excluded
+                    )
+            
             # 日ごとの全検証対象銘柄を基準に、特徴量を個別検証
             if not live_selected_meta.empty:
                 daily_thresholds = validation_meta.groupby(
