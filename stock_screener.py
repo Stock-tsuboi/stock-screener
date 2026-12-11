@@ -2411,8 +2411,20 @@ class StockScreener:
                             "該当データなし"
                         )
             
-            # 本番選定銘柄の特徴量・上下25%別に実売買成績を比較
+            # 本番選定銘柄の特徴量を期間別・上下25%別に比較
             if not live_selected_meta.empty:
+                period_dates = sorted(
+                    live_selected_meta["Date"].dropna().unique()
+                )
+
+                period_map = {}
+
+                for period_no, date_group in enumerate(
+                    np.array_split(period_dates, 3), 1
+                ):
+                    for date in date_group:
+                        period_map[date] = period_no
+
                 for feature_name in [
                     "Slope20",
                     "Bias25",
@@ -2423,35 +2435,45 @@ class StockScreener:
                         subset=[feature_name]
                     ).copy()
 
-                    if len(feature_data) < 8:
-                        continue
-
-                    feature_data["_FeatureRank"] = (
-                        feature_data[feature_name].rank(
-                            method="first",
-                            pct=True
-                        )
+                    feature_data["_Period"] = (
+                        feature_data["Date"].map(period_map)
                     )
 
-                    for rank_label, rank_condition in [
-                        (
-                            "下位25%",
-                            feature_data["_FeatureRank"] <= 0.25
-                        ),
-                        (
-                            "上位25%",
-                            feature_data["_FeatureRank"] >= 0.75
-                        )
-                    ]:
-                        rank_data = feature_data[
-                            rank_condition
-                        ]
+                    for period_no, period_data in feature_data.groupby(
+                        "_Period"
+                    ):
+                        if len(period_data) < 8:
+                            continue
 
-                        if not rank_data.empty:
-                            log_trade_result(
-                                f"本番選定銘柄・{feature_name}・{rank_label}",
-                                rank_data
+                        period_data = period_data.copy()
+
+                        period_data["_FeatureRank"] = (
+                            period_data[feature_name].rank(
+                                method="first",
+                                pct=True
                             )
+                        )
+
+                        for rank_label, rank_condition in [
+                            (
+                                "下位25%",
+                                period_data["_FeatureRank"] <= 0.25
+                            ),
+                            (
+                                "上位25%",
+                                period_data["_FeatureRank"] >= 0.75
+                            )
+                        ]:
+                            rank_data = period_data[
+                                rank_condition
+                            ]
+
+                            if not rank_data.empty:
+                                log_trade_result(
+                                    f"本番選定銘柄・期間{period_no}・"
+                                    f"{feature_name}・{rank_label}",
+                                    rank_data
+                                )
             # 日ごとの全検証対象銘柄を基準に、特徴量を個別検証
             if not live_selected_meta.empty:
                 daily_thresholds = validation_meta.groupby(
