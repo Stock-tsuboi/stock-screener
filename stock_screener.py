@@ -2175,6 +2175,9 @@ class StockScreener:
                     f"10日損切率={trade_avg['10日損切率']:.2%}"
                 )
 
+                if "期間" in label:
+                    return
+
                 # 期間を時系列順に3分割して安定性を確認
                 period_indices = np.array_split(
                     np.arange(len(trade_daily)), 3
