@@ -2513,7 +2513,49 @@ class StockScreener:
                                 f"5日損切={row['Stop_Hit_5D']} "
                                 f"10日損切={row['Stop_Hit_10D']}"
                             )
-            
+            # Slope20とBias25の両方が日別下位25%の銘柄を検証
+            if not live_selected_meta.empty:
+                both_test_data = feature_test_data.dropna(
+                    subset=[
+                        "Slope20",
+                        "_Slope20_Q25",
+                        "Bias25",
+                        "_Bias25_Q25"
+                    ]
+                ).copy()
+
+                both_test_data = both_test_data[
+                    (both_test_data["Slope20"] <= both_test_data["_Slope20_Q25"])
+                    & (both_test_data["Bias25"] <= both_test_data["_Bias25_Q25"])
+                ].copy()
+
+                logger.info(
+                    "【本番選定銘柄・Slope20とBias25同時下位25%】"
+                    f"選定銘柄数={len(both_test_data)} "
+                    f"対象日数={both_test_data['Date'].nunique()}"
+                )
+
+                if not both_test_data.empty:
+                    log_trade_result(
+                        "本番選定銘柄・Slope20とBias25同時下位25%",
+                        both_test_data
+                    )
+
+                    for _, row in both_test_data.iterrows():
+                        logger.info(
+                            f"【両方下位25%該当銘柄】"
+                            f"選定日={str(row['Date'])[:10]} "
+                            f"銘柄={row['Symbol']} "
+                            f"選定経路={row['SelectionRoute']} "
+                            f"AI確率={row['Predicted_Probability']:.2%} "
+                            f"EV={row['EV']:.2%} "
+                            f"Slope20={row['Slope20']:.2%} "
+                            f"Bias25={row['Bias25']:.2%} "
+                            f"5日損益={row['Stop_Return_5D']:.2%} "
+                            f"10日損益={row['Stop_Return_10D']:.2%} "
+                            f"5日損切={row['Stop_Hit_5D']} "
+                            f"10日損切={row['Stop_Hit_10D']}"
+                        )
             log_trade_result("全候補", validation_meta)
 
             for top_n in [5, 10, 20]:
