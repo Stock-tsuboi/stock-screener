@@ -1438,6 +1438,7 @@ class StockScreener:
             train_df["Symbol"] = symbol
 
             eval_cols = [
+                "NextOpenGap",
                 "MACD_MaxGain_5D",
                 "MACD_MaxGain_10D",
                 "Future_Close_Gain_5D",
