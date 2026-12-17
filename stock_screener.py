@@ -1777,6 +1777,7 @@ class StockScreener:
                     "Stop_Return_10D",
                     "Stop_Hit_5D",
                     "Stop_Hit_10D",
+                    "NextOpenGap",
                     "Close",
                     "SMA25",
                     "SMA75",
