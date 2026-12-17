@@ -2378,6 +2378,46 @@ class StockScreener:
                     "【実売買想定・本番選定銘柄】該当銘柄なし"
                 )
 
+            # 本番選定銘柄の翌営業日ギャップ別に実売買成績を比較
+            if not live_selected_meta.empty:
+                gap_data = live_selected_meta.dropna(
+                    subset=["NextOpenGap"]
+                ).copy()
+
+                if len(gap_data) >= 4:
+                    gap_data["_GapRank"] = gap_data[
+                        "NextOpenGap"
+                    ].rank(method="first", pct=True)
+
+                    gap_data["_GapGroup"] = pd.cut(
+                        gap_data["_GapRank"],
+                        bins=[0, 0.25, 0.50, 0.75, 1.0],
+                        labels=["Q1低ギャップ", "Q2", "Q3", "Q4高ギャップ"],
+                        include_lowest=True
+                    )
+
+                    for gap_group in [
+                        "Q1低ギャップ",
+                        "Q2",
+                        "Q3",
+                        "Q4高ギャップ"
+                    ]:
+                        group_data = gap_data[
+                            gap_data["_GapGroup"] == gap_group
+                        ].copy()
+
+                        if not group_data.empty:
+                            logger.info(
+                                f"【寄り付きギャップ別・{gap_group}】"
+                                f"銘柄数={len(group_data)} "
+                                f"平均ギャップ={group_data['NextOpenGap'].mean():.2%}"
+                            )
+
+                            log_trade_result(
+                                f"本番選定銘柄・{gap_group}",
+                                group_data
+                            )
+            
             # 本番選定銘柄を日経平均の地合い別に比較
             if not live_selected_meta.empty:
                 for above_sma75, regime_label in [
