@@ -824,6 +824,9 @@ class FeatureFactory:
         
         
         eval_data = pd.DataFrame({
+            "NextOpenGap": (
+                df["Open"].shift(-1) / df["Close"] - 1
+            ),
             "MACD_MaxGain_5D": future_gain,
             "MACD_MaxGain_10D": future_gain10,
             "Future_Close_Gain_5D": future_close_gain,
