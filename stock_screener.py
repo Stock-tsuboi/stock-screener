@@ -2523,6 +2523,58 @@ class StockScreener:
                                     rank_data
                                 )
 
+            # 本番選定銘柄の勝ち組・負け組で選定時特徴量を比較
+            if not live_selected_meta.empty:
+                compare_features = [
+                    "Slope20",
+                    "Bias25",
+                    "VolRatio",
+                    "Stage2_Score",
+                    "RS20",
+                    "ret5",
+                    "MACD_Hist"
+                ]
+
+                for horizon in ["5D", "10D"]:
+                    return_col = f"Stop_Return_{horizon}"
+
+                    result_data = live_selected_meta.dropna(
+                        subset=[return_col]
+                    ).copy()
+
+                    winners = result_data[
+                        result_data[return_col] > 0
+                    ]
+                    losers = result_data[
+                        result_data[return_col] < 0
+                    ]
+
+                    logger.info(
+                        f"【本番選定銘柄・{horizon}日勝ち組負け組比較】"
+                        f"勝ち銘柄数={len(winners)} "
+                        f"負け銘柄数={len(losers)}"
+                    )
+
+                    if winners.empty or losers.empty:
+                        continue
+
+                    for feature in compare_features:
+                        valid_winners = winners[feature].dropna()
+                        valid_losers = losers[feature].dropna()
+
+                        if valid_winners.empty or valid_losers.empty:
+                            continue
+
+                        winner_median = valid_winners.median()
+                        loser_median = valid_losers.median()
+
+                        logger.info(
+                            f"【勝ち組負け組・{horizon}日・{feature}】"
+                            f"勝ち組中央値={winner_median:.5f} "
+                            f"負け組中央値={loser_median:.5f} "
+                            f"差={winner_median - loser_median:+.5f}"
+                        )
+            
             # 直近期間で下位25%を除外した場合の実売買成績を比較
             if not live_selected_meta.empty:
                 recent_data = live_selected_meta[
