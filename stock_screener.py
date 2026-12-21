@@ -56,6 +56,7 @@ class Config:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
     DB_PATH = os.path.join(BASE_DIR, "market.db")
     MODEL_PATH = os.path.join(BASE_DIR, "model_v2.pkl")
+    RETURN_MODEL_PATH = os.path.join(BASE_DIR, "return_model_v1.pkl")
     HISTORY_PATH = os.path.join(BASE_DIR, "recommendation_history.csv")
     LINE_ACCESS_TOKEN = os.getenv("LINE_BOT_TOKEN")
     LINE_USER_ID = os.getenv("LINE_USER_ID") or "dummy"
