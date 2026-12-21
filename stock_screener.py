@@ -12,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional, Tuple, Any
 from joblib import Parallel, delayed
 from sklearn.model_selection import TimeSeriesSplit
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.metrics import mean_absolute_error
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.metrics import roc_auc_score, brier_score_loss
 
