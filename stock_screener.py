@@ -2662,6 +2662,84 @@ class StockScreener:
                     how="inner"
                 )
 
+                filter_tests = [
+                    (
+                        "Bias25上位25%除外",
+                        ["Bias25", "_Bias25_Q75"],
+                        lambda d: d["Bias25"] <= d["_Bias25_Q75"]
+                    ),
+                    (
+                        "VolRatio上位25%除外",
+                        ["VolRatio", "_VolRatio_Q75"],
+                        lambda d: d["VolRatio"] <= d["_VolRatio_Q75"]
+                    ),
+                    (
+                        "ret5上位25%除外",
+                        ["ret5", "_ret5_Q75"],
+                        lambda d: d["ret5"] <= d["_ret5_Q75"]
+                    ),
+                    (
+                        "MACD_Hist下位25%除外",
+                        ["MACD_Hist", "_MACD_Hist_Q25"],
+                        lambda d: d["MACD_Hist"] >= d["_MACD_Hist_Q25"]
+                    )
+                ]
+
+                for test_name, required_columns, condition in filter_tests:
+                    test_data = feature_test_data.dropna(
+                        subset=required_columns
+                    ).copy()
+
+                    test_data = test_data[
+                        condition(test_data)
+                    ].copy()
+
+                    logger.info(
+                        f"【本番選定銘柄・{test_name}】"
+                        f"選定銘柄数={len(test_data)} "
+                        f"対象日数={test_data['Date'].nunique()}"
+                    )
+
+                    if not test_data.empty:
+                        log_trade_result(
+                            f"本番選定銘柄・{test_name}",
+                            test_data
+                        )
+
+                combined_columns = [
+                    "Bias25",
+                    "_Bias25_Q75",
+                    "VolRatio",
+                    "_VolRatio_Q75",
+                    "ret5",
+                    "_ret5_Q75",
+                    "MACD_Hist",
+                    "_MACD_Hist_Q25"
+                ]
+
+                combined_test_data = feature_test_data.dropna(
+                    subset=combined_columns
+                ).copy()
+
+                combined_test_data = combined_test_data[
+                    (combined_test_data["Bias25"] <= combined_test_data["_Bias25_Q75"])
+                    & (combined_test_data["VolRatio"] <= combined_test_data["_VolRatio_Q75"])
+                    & (combined_test_data["ret5"] <= combined_test_data["_ret5_Q75"])
+                    & (combined_test_data["MACD_Hist"] >= combined_test_data["_MACD_Hist_Q25"])
+                ].copy()
+
+                logger.info(
+                    "【本番選定銘柄・4条件同時適用】"
+                    f"選定銘柄数={len(combined_test_data)} "
+                    f"対象日数={combined_test_data['Date'].nunique()}"
+                )
+
+                if not combined_test_data.empty:
+                    log_trade_result(
+                        "本番選定銘柄・4条件同時適用",
+                        combined_test_data
+                    )
+                
                 for feature_name, threshold_name in [
                     ("Slope20", "_Slope20_Q25"),
                     ("Bias25", "_Bias25_Q25")
