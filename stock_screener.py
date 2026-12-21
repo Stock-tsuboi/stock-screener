@@ -2637,6 +2637,22 @@ class StockScreener:
                     _Bias25_Q25=(
                         "Bias25",
                         lambda x: x.quantile(0.25)
+                    ),
+                    _Bias25_Q75=(
+                        "Bias25",
+                        lambda x: x.quantile(0.75)
+                    ),
+                    _VolRatio_Q75=(
+                        "VolRatio",
+                        lambda x: x.quantile(0.75)
+                    ),
+                    _ret5_Q75=(
+                        "ret5",
+                        lambda x: x.quantile(0.75)
+                    ),
+                    _MACD_Hist_Q25=(
+                        "MACD_Hist",
+                        lambda x: x.quantile(0.25)
                     )
                 ).reset_index()
 
