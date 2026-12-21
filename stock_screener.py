@@ -2008,6 +2008,7 @@ class StockScreener:
             )
 
             live_selected_days = []
+            return_selected_days = []
 
             for date, day_data in validation_meta.groupby("Date"):
 
@@ -2060,33 +2061,53 @@ class StockScreener:
                     >= adjusted_threshold
                 )
 
-                strict_candidates = day_data[
+                strict_pool = day_data[
                     cond_prob
                     & cond_tech
                     & cond_slope
                     & ~day_data["CondSell"]
                     & (day_data["EV"] > Config.EV_MIN)
-                ].sort_values(
-                    "EV",
-                    ascending=False
-                ).head(Config.POTENTIAL_TOP_N).copy()
+                ].copy()
 
-                if not strict_candidates.empty:
-                    strict_candidates["SelectionRoute"] = "厳選候補"
-                    live_selected_days.append(strict_candidates)
-
-                else:
-                    potential_candidates = day_data[
-                        (~day_data["IsSellSignal"])
-                        & cond_tech
-                    ].sort_values(
-                        "Predicted_Probability",
+                if not strict_pool.empty:
+                    ev_candidates = strict_pool.sort_values(
+                        "EV",
                         ascending=False
                     ).head(Config.POTENTIAL_TOP_N).copy()
 
-                    if not potential_candidates.empty:
-                        potential_candidates["SelectionRoute"] = "救済候補"
-                        live_selected_days.append(potential_candidates)
+                    return_candidates = strict_pool.sort_values(
+                        "Predicted_Return_10D",
+                        ascending=False
+                    ).head(Config.POTENTIAL_TOP_N).copy()
+
+                    ev_candidates["SelectionRoute"] = "厳選候補"
+                    return_candidates["SelectionRoute"] = "回帰順位・厳選候補"
+
+                    live_selected_days.append(ev_candidates)
+                    return_selected_days.append(return_candidates)
+
+                else:
+                    potential_pool = day_data[
+                        (~day_data["IsSellSignal"])
+                        & cond_tech
+                    ].copy()
+
+                    if not potential_pool.empty:
+                        ev_candidates = potential_pool.sort_values(
+                            "Predicted_Probability",
+                            ascending=False
+                        ).head(Config.POTENTIAL_TOP_N).copy()
+
+                        return_candidates = potential_pool.sort_values(
+                            "Predicted_Return_10D",
+                            ascending=False
+                        ).head(Config.POTENTIAL_TOP_N).copy()
+
+                        ev_candidates["SelectionRoute"] = "救済候補"
+                        return_candidates["SelectionRoute"] = "回帰順位・救済候補"
+
+                        live_selected_days.append(ev_candidates)
+                        return_selected_days.append(return_candidates)
 
             if live_selected_days:
                 live_selected_meta = pd.concat(
@@ -2095,6 +2116,14 @@ class StockScreener:
                 )
             else:
                 live_selected_meta = pd.DataFrame()
+
+            if return_selected_days:
+                return_selected_meta = pd.concat(
+                    return_selected_days,
+                    ignore_index=True
+                )
+            else:
+                return_selected_meta = pd.DataFrame()
 
             logger.info(
                 f"【本番選定再現】"
