@@ -1469,13 +1469,19 @@ class StockScreener:
             os.getenv("RUN_REVERSAL_DIAGNOSTICS", "0") == "1"
         )
         
-        if not os.path.exists(Config.MODEL_PATH):
+        if (
+            not os.path.exists(Config.MODEL_PATH)
+            or not os.path.exists(Config.RETURN_MODEL_PATH)
+        ):
             need_training = True
-            reason = "モデルファイルが存在しません"
-            
+            reason = "分類モデルまたは回帰モデルが存在しません"
+
         else:
             try:
                 self.model = joblib.load(Config.MODEL_PATH)
+                self.return_model = joblib.load(
+                    Config.RETURN_MODEL_PATH
+                )
                 if getattr(self.model, "target_version", 0) != 2:
                     need_training = True
                     reason = "教師ラベル仕様変更（翌営業日始値基準）"
