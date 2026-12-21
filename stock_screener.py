@@ -1763,6 +1763,23 @@ class StockScreener:
             validation_model.fit(X_train, y_train)
 
             valid_proba = validation_model.predict_proba(X_valid)[:, 1]
+            
+            # ===== 10営業日後損益率の回帰モデル検証 =====
+            y_return_train = y_return.iloc[np.flatnonzero(train_mask)]
+            
+            validation_return_model = RandomForestRegressor(
+                n_estimators=500,
+                max_depth=None,
+                min_samples_leaf=3,
+                min_samples_split=10,
+                max_features="sqrt",
+                bootstrap=True,
+                n_jobs=-1,
+                random_state=42
+            )
+            
+            validation_return_model.fit(X_train, y_return_train)
+            valid_return_pred = validation_return_model.predict(X_valid)
 
             # ===== AI予測順位別・実績検証 =====
 
