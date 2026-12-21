@@ -3250,8 +3250,26 @@ class StockScreener:
             
         probs = proba[:, 1]
         
-        res_df = pd.DataFrame({"symbol": symbols, "prob": probs})
-        res_df = pd.concat([res_df, features.reset_index(drop=True)], axis=1)
+        if self.return_model is None:
+            logger.error(
+                "回帰モデルが準備できていないため、推論をスキップします。"
+            )
+            return pd.DataFrame(), pd.DataFrame(), 0.0
+
+        predicted_return = self.return_model.predict(
+            features[self.factory.FEATURE_COLS]
+        )
+
+        res_df = pd.DataFrame({
+            "symbol": symbols,
+            "prob": probs,
+            "Predicted_Return_10D": predicted_return
+        })
+
+        res_df = pd.concat(
+            [res_df, features.reset_index(drop=True)],
+            axis=1
+        )
         
         # 期待値(EV)計算の刷新：乖離（Bias）を反発エネルギーとして加算
         # SlopeScoreは正規化済みSlope10を使用
