@@ -1597,6 +1597,7 @@ class StockScreener:
             
             X = full_train[self.factory.FEATURE_COLS]
             y = full_train["Target"]
+            y_return = full_train["Future_Close_Gain_10D"].astype(float)
 
             if Config.DEBUG_FEATURE_LOG:
                 logger.info(f"特徴量作成後データ件数: {len(full_train):,}")
