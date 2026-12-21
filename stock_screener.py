@@ -2145,6 +2145,34 @@ class StockScreener:
                 "10日最大下落率": ("Future_MaxDrawdown_10D", "mean")
             }
 
+            # ===== 従来順位と回帰モデル順位の比較 =====
+            for label, selected_data in [
+                ("従来順位", live_selected_meta),
+                ("回帰モデル順位", return_selected_meta)
+            ]:
+                if selected_data.empty:
+                    logger.info(
+                        f"【順位比較・{label}】選定銘柄なし"
+                    )
+                    continue
+
+                selected_daily = selected_data.groupby(
+                    "Date"
+                ).agg(**daily_agg)
+
+                selected_avg = selected_daily.mean()
+
+                logger.info(
+                    f"【順位比較・{label}】"
+                    f"検証日数={len(selected_daily):,} "
+                    f"1日平均候補={selected_avg['候補数']:.1f} "
+                    f"Target成功率={selected_avg['Target成功率']:.2%} "
+                    f"5日終値リターン={selected_avg['5日終値リターン']:.2%} "
+                    f"10日終値リターン={selected_avg['10日終値リターン']:.2%} "
+                    f"10日最大下落率={selected_avg['10日最大下落率']:.2%}"
+                )
+            # ===== 順位比較ここまで =====
+            
             # 全候補の日別平均
             baseline_daily = validation_meta.groupby(
                 "Date"
