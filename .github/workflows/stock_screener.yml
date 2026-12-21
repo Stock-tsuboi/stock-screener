@@ -52,10 +52,12 @@ jobs:
       - name: Cache AI Model
         uses: actions/cache@v4
         with:
-          path: model_v2.pkl
-          key: stock-model-${{ runner.os }}-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            model_v2.pkl
+            return_model_v1.pkl
+          key: stock-model-${{ runner.os }}-v3-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            stock-model-${{ runner.os }}-v2-
+            stock-model-${{ runner.os }}-v3-
       
       - name: Run stock screener
         env:
