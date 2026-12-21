@@ -1825,6 +1825,7 @@ class StockScreener:
             ).normalize()
 
             validation_meta["Predicted_Probability"] = valid_proba
+            validation_meta["Predicted_Return_10D"] = valid_return_pred
 
             # 日経平均の75日移動平均線で過去の地合いを分類
             n225 = yf.download(
