@@ -1256,6 +1256,7 @@ class StockScreener:
         self.db = DatabaseManager(Config.DB_PATH)
         self.factory = FeatureFactory()
         self.model = None
+        self.return_model = None
 
     def run(self):
         """スクリーニングの全工程を順番に実行します。"""
