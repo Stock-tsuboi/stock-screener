@@ -3112,6 +3112,45 @@ class StockScreener:
 
             self.model.fit(X, y)
 
+            # ===== 本番用・10営業日後リターン回帰モデル =====
+            return_mask = y_return.notna()
+
+            X_return = X.loc[return_mask]
+            y_return_train = y_return.loc[return_mask]
+
+            if X_return.empty:
+                logger.error(
+                    "回帰モデルの学習に使える10営業日後リターンがありません。"
+                )
+                return False
+
+            self.return_model = RandomForestRegressor(
+                n_estimators=500,
+                max_depth=None,
+                min_samples_leaf=3,
+                min_samples_split=10,
+                max_features="sqrt",
+                bootstrap=True,
+                n_jobs=-1,
+                random_state=42
+            )
+
+            self.return_model.fit(
+                X_return,
+                y_return_train
+            )
+
+            joblib.dump(
+                self.return_model,
+                Config.RETURN_MODEL_PATH
+            )
+
+            logger.info(
+                "本番用回帰モデルを学習・保存しました。"
+                f"学習件数={len(X_return):,}"
+            )
+            # ===== 回帰モデル学習ここまで =====
+            
             # ★ここから追加
             
             rf = self.model.calibrated_classifiers_[0].estimator
