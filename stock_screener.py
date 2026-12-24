@@ -1531,7 +1531,7 @@ class StockScreener:
                 need_training = True
                 reason = "モデル読込失敗"
 
-        diagnostics_only = run_diagnostics and not need_training
+        diagnostics_only = run_diagnostics
 
         if need_training or run_diagnostics:
             if need_training:
