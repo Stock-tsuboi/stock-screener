@@ -3095,7 +3095,7 @@ class StockScreener:
                 logger.info(
                     "手動検証が完了しました。既存モデルは変更していません。"
                 )
-                return self.model is not None
+                return True
 
             # 本番モデルも10営業日ギャップ付きで確率校正
             final_cv = make_purged_date_splits(
