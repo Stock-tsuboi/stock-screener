@@ -1271,7 +1271,8 @@ class StockScreener:
             current_threshold = Config.THRESHOLD_STRICT
         else:
             current_threshold = Config.THRESHOLD_NORMAL
-            run_diagnostics = (
+
+        run_diagnostics = (
             os.getenv("RUN_REVERSAL_DIAGNOSTICS", "0") == "1"
         )
         
