@@ -1558,7 +1558,19 @@ class StockScreener:
                 )
             
             # 学習データの準備を並列化
-            results = Parallel(n_jobs=2)(delayed(train_worker)(s, d) for s, d in all_data.items())
+            if run_diagnostics:
+                logger.info(
+                    "検証モード：並列処理を使わず、銘柄ごとに順次処理します。"
+                )
+                results = (
+                    train_worker(s, d)
+                    for s, d in all_data.items()
+                )
+            else:
+                results = Parallel(n_jobs=2)(
+                    delayed(train_worker)(s, d)
+                    for s, d in all_data.items()
+                )
             training_dfs = []
             
             total_stats = {
