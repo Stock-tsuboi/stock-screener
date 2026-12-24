@@ -1272,13 +1272,23 @@ class StockScreener:
         else:
             current_threshold = Config.THRESHOLD_NORMAL
         
-        # データ更新
-        macro_df = self.db.update_macro_data_jp() # マクロデータ取得
+        if run_diagnostics:
+            logger.info(
+                "手動検証モード：通常用の特徴量生成と"
+                "財務・マクロ情報取得をスキップします。"
+            )
+            macro_df = None
+        else:
+            macro_df = self.db.update_macro_data_jp()
+
         self.db.update_prices(symbols)
         all_data = self.db.load_all_data(symbols)
-        
-        # 特徴量生成（並列）と財務データ取得
-        processed_data = self._parallel_feature_engineering(all_data, macro_df)
+
+        # 通常運用時だけ推論用の特徴量を生成
+        if not run_diagnostics:
+            processed_data = self._parallel_feature_engineering(
+                all_data, macro_df
+            )
         
         # モデル準備
         if not self._prepare_model(all_data):
