@@ -1856,6 +1856,32 @@ class StockScreener:
                 X_valid.index
             ).normalize()
 
+            # 異常な10日リターンを出した銘柄を特定
+            extreme_returns = validation_meta.loc[
+                validation_meta["Future_Close_Gain_10D"].abs() > 1.0,
+                [
+                    "Symbol",
+                    "Date",
+                    "Future_Close_Gain_10D",
+                    "NextOpenGap",
+                    "Close"
+                ]
+            ].sort_values(
+                "Future_Close_Gain_10D",
+                key=lambda x: x.abs(),
+                ascending=False
+            ).head(20)
+
+            if not extreme_returns.empty:
+                logger.warning(
+                    "【異常リターン上位20件】\n"
+                    + extreme_returns.to_string(index=False)
+                )
+            else:
+                logger.info(
+                    "【異常リターン】100%超の銘柄はありません。"
+                )
+            
             validation_meta["Predicted_Probability"] = valid_proba
             validation_meta["Predicted_Return_10D"] = valid_return_pred
 
