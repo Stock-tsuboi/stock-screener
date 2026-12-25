@@ -1450,6 +1450,45 @@ class StockScreener:
             
             eval_data = stats.pop("_eval_data")
 
+            # 異常リターン銘柄の実株価を12営業日分確認
+            abnormal_targets = {
+                "4722.T": "2026-12-08",
+                "3676.T": "2026-11-26",
+                "2997.T": "2026-12-01",
+            }
+
+            if symbol in abnormal_targets:
+                target_date = pd.Timestamp(
+                    abnormal_targets[symbol]
+                )
+
+                raw_prices = df[
+                    ["Open", "High", "Low", "Close", "Volume"]
+                ].copy()
+
+                raw_prices.index = pd.to_datetime(
+                    raw_prices.index
+                ).normalize()
+
+                positions = np.flatnonzero(
+                    raw_prices.index == target_date
+                )
+
+                if len(positions) == 0:
+                    logger.warning(
+                        f"【異常銘柄価格確認】{symbol} "
+                        f"{target_date.date()} のデータがありません"
+                    )
+                else:
+                    pos = positions[0]
+                    price_window = raw_prices.iloc[pos:pos + 12]
+
+                    logger.warning(
+                        f"【異常銘柄の実株価】{symbol} "
+                        f"基準日={target_date.date()}\n"
+                        + price_window.to_string()
+                    )
+            
             # AI予測順位の検証用データを保持
             train_df = train_df.copy()
             train_df["Symbol"] = symbol
