@@ -57,6 +57,7 @@ jobs:
           import os
           import sys
           import joblib
+          from joblib import Parallel, delayed
           import duckdb
           import numpy as np
           import pandas as pd
@@ -121,29 +122,29 @@ jobs:
 
           print("=== 実データ特徴量計算 ===")
 
-          processed_data = {}
+          print("=== 実データ並列特徴量計算 ===")
 
-          for i, (symbol, df) in enumerate(all_data.items(), 1):
-              result = screener._feature_worker(
-                  symbol,
-                  df,
-                  {"days_to_earnings": 30},
-                  None
-              )
+        results = Parallel(n_jobs=-1)(
+            delayed(screener._feature_worker)(
+                symbol,
+                df,
+                {"days_to_earnings": 30},
+                None
+            )
+            for symbol, df in all_data.items()
+        )
 
-              if result is not None:
-                  processed_data[result[0]] = result[1]
+        processed_data = {
+            result[0]: result[1]
+            for result in results
+            if result is not None
+        }
 
-              if i % 500 == 0:
-                  print(
-                      f"特徴量計算進捗: {i}/{len(all_data)}"
-                  )
+        print("並列処理成功銘柄数:", len(processed_data))
+        print("使用特徴量数:", len(screener.factory.FEATURE_COLS))
 
-          print("特徴量計算成功銘柄数:", len(processed_data))
-          print("使用特徴量数:", len(screener.factory.FEATURE_COLS))
-
-          if not processed_data:
-              raise RuntimeError("特徴量計算結果が空です")
+        if not processed_data:
+            raise RuntimeError("並列特徴量計算結果が空です")
 
           print("=== 既存モデル読み込み ===")
 
