@@ -1,4 +1,4 @@
-name: Python 3.14 Compatibility Test
+name: Python 3.14 Full Screener Compatibility Test
 
 on:
   workflow_dispatch:
@@ -30,57 +30,195 @@ jobs:
             beautifulsoup4==4.15.0 \
             lxml==6.2.1
 
+      - name: Restore production stock database
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            market.db*
+            cache/
+          key: python314-data-readonly-${{ github.run_id }}
+          restore-keys: |
+            stock-data-Linux-v2
+
       - name: Restore existing AI models
         uses: actions/cache/restore@v4
         with:
           path: |
             model_v2.pkl
             return_model_v1.pkl
-          key: python314-readonly-${{ github.run_id }}
+          key: python314-model-readonly-${{ github.run_id }}
           restore-keys: |
             stock-model-Linux-v3-
 
-      - name: Test model loading and prediction
+      - name: Run real data inference test
         run: |
           python - <<'PY'
           import os
+          import sys
           import joblib
+          import duckdb
           import numpy as np
           import pandas as pd
-          import scipy
           import sklearn
+          import scipy
 
-          print("Python:", __import__("sys").version)
+          from stock_screener import StockScreener, Config
+
+          print("=== Python 3.14 実データ互換性検証 ===")
+          print("Python:", sys.version)
           print("NumPy:", np.__version__)
           print("pandas:", pd.__version__)
           print("SciPy:", scipy.__version__)
           print("scikit-learn:", sklearn.__version__)
           print("joblib:", joblib.__version__)
+          print("DuckDB:", duckdb.__version__)
 
-          for path in ["model_v2.pkl", "return_model_v1.pkl"]:
+          if not os.path.exists(Config.DB_PATH):
+              raise FileNotFoundError("market.db がありません")
+
+          for path in [
+              Config.MODEL_PATH,
+              Config.RETURN_MODEL_PATH
+          ]:
               if not os.path.exists(path):
                   raise FileNotFoundError(path)
 
-          model = joblib.load("model_v2.pkl")
-          return_model = joblib.load("return_model_v1.pkl")
+          print("=== DB読み取り専用チェック ===")
 
-          features = list(model.feature_names_in_)
-          x = pd.DataFrame(
-              np.zeros((1, len(features))),
-              columns=features
+          screener = StockScreener()
+
+          screener.db._get_connection = lambda: duckdb.connect(
+              Config.DB_PATH,
+              read_only=True
           )
 
-          probabilities = model.predict_proba(x)
-          print("分類モデル予測:", probabilities)
+          with screener.db._get_connection() as conn:
+              count = conn.execute(
+                  "SELECT COUNT(*) FROM prices"
+              ).fetchone()[0]
 
-          return_features = list(return_model.feature_names_in_)
-          xr = pd.DataFrame(
-              np.zeros((1, len(return_features))),
-              columns=return_features
+              date_range = conn.execute(
+                  "SELECT MIN(date), MAX(date) FROM prices"
+              ).fetchone()
+
+          print("DBレコード数:", count)
+          print("DB保存期間:", date_range)
+
+          if count == 0:
+              raise RuntimeError("DBに株価データがありません")
+
+          print("=== 銘柄データ読み込み ===")
+
+          symbols = screener._load_symbols()
+          print("対象銘柄数:", len(symbols))
+
+          all_data = screener.db.load_all_data(symbols)
+          print("DB読み込み銘柄数:", len(all_data))
+
+          if not all_data:
+              raise RuntimeError("実データを読み込めません")
+
+          print("=== 実データ特徴量計算 ===")
+
+          processed_data = {}
+
+          for i, (symbol, df) in enumerate(all_data.items(), 1):
+              result = screener._feature_worker(
+                  symbol,
+                  df,
+                  {"days_to_earnings": 30},
+                  None
+              )
+
+              if result is not None:
+                  processed_data[result[0]] = result[1]
+
+              if i % 500 == 0:
+                  print(
+                      f"特徴量計算進捗: {i}/{len(all_data)}"
+                  )
+
+          print("特徴量計算成功銘柄数:", len(processed_data))
+          print("使用特徴量数:", len(screener.factory.FEATURE_COLS))
+
+          if not processed_data:
+              raise RuntimeError("特徴量計算結果が空です")
+
+          print("=== 既存モデル読み込み ===")
+
+          screener.model = joblib.load(Config.MODEL_PATH)
+          screener.return_model = joblib.load(
+              Config.RETURN_MODEL_PATH
           )
 
-          prediction = return_model.predict(xr)
-          print("回帰モデル予測:", prediction)
+          print("分類モデル:", type(screener.model).__name__)
+          print("回帰モデル:", type(screener.return_model).__name__)
 
-          print("Python 3.14 モデル互換性テスト成功")
+          expected = list(screener.factory.FEATURE_COLS)
+
+          model_features = getattr(
+              screener.model,
+              "feature_names_in_",
+              None
+          )
+
+          if model_features is not None:
+              if list(model_features) != expected:
+                  raise RuntimeError(
+                      "分類モデルと現行特徴量の不一致"
+                  )
+
+          print("=== 本番推論・通常閾値 ===")
+
+          normal_buy, normal_sell, normal_max = (
+              screener._inference(
+                  processed_data,
+                  Config.THRESHOLD_NORMAL
+              )
+          )
+
+          print("通常モード最大確率:", normal_max)
+          print("通常モード買い候補数:", len(normal_buy))
+          print("通常モード売り候補数:", len(normal_sell))
+
+          print("=== 本番推論・厳選閾値 ===")
+
+          strict_buy, strict_sell, strict_max = (
+              screener._inference(
+                  processed_data,
+                  Config.THRESHOLD_STRICT
+              )
+          )
+
+          print("厳選モード最大確率:", strict_max)
+          print("厳選モード買い候補数:", len(strict_buy))
+          print("厳選モード売り候補数:", len(strict_sell))
+
+          for label, result in [
+              ("通常モード", normal_buy),
+              ("厳選モード", strict_buy)
+          ]:
+              print(f"=== {label} 上位候補 ===")
+
+              if not result.empty:
+                  cols = [
+                      c for c in [
+                          "symbol",
+                          "prob",
+                          "EV",
+                          "signal_type",
+                          "is_potential"
+                      ]
+                      if c in result.columns
+                  ]
+
+                  print(
+                      result[cols]
+                      .head(10)
+                      .to_string(index=False)
+                  )
+              else:
+                  print("候補なし")
+
+          print("=== Python 3.14 実データ推論テスト成功 ===")
           PY
