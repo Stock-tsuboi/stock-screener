@@ -1,0 +1,52 @@
+name: US DB Audit (Read Only)
+
+# Manual only. Restores the US screener cache, inspects us_market.db
+# read-only, and uploads aggregate statistics. No secrets, no LINE
+# notification, no commit, no cache save, no Japanese-stock files.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: us-db-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install duckdb (audit only, requirements.txt unchanged)
+        run: pip install duckdb
+
+      - name: Restore US screener cache (restore only)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            us_market.db
+            us_model_v2.pkl
+            us_recommendation_history.csv
+          key: us-db-audit-restore-${{ github.run_id }}
+          restore-keys: |
+            us-screener-Linux-
+
+      - name: Run read-only DB audit
+        run: python us_db_audit.py --db us_market.db --out us_db_audit_result
+
+      - name: Upload audit result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-db-audit-result
+          path: us_db_audit_result/
+          if-no-files-found: warn
+          retention-days: 30
