@@ -360,3 +360,266 @@ jobs:
           print("回帰モデル：保存・再読み込み・推論成功")
           print("=== Python 3.14 モデル学習・保存テスト成功 ===")
           PY
+
+      - name: Test Python 3.14 data update compatibility
+        run: |
+          python - <<'PY'
+          import os
+          import tempfile
+          import pandas as pd
+          import duckdb
+
+          import stock_screener as app
+          from stock_screener import (
+              DatabaseManager,
+              StockScreener
+          )
+
+          print("=== Python 3.14 データ更新互換性テスト ===")
+
+          # Yahoo Financeへの実接続確認
+          print("=== Yahoo Finance 接続確認 ===")
+
+          try:
+              live_data = app.yf.download(
+                  "^N225",
+                  period="5d",
+                  progress=False,
+                  timeout=15
+              )
+
+              if live_data is not None and not live_data.empty:
+                  print("Yahoo Finance 接続成功")
+                  print("取得行数:", len(live_data))
+              else:
+                  print("Yahoo Finance 接続確認：データなし")
+
+          except Exception as e:
+              print("Yahoo Finance 接続確認：通信エラー")
+              print(type(e).__name__, str(e))
+
+          # 元の関数を保存
+          original_download = app.yf.download
+          original_tickers = app.yf.Tickers
+          original_sleep = app.time.sleep
+
+          try:
+              with tempfile.TemporaryDirectory() as temp_dir:
+
+                  db_path = os.path.join(
+                      temp_dir,
+                      "test_market.db"
+                  )
+
+                  db = DatabaseManager(db_path)
+
+                  # テスト中の待機を無効化
+                  app.time.sleep = lambda _: None
+
+                  dates = pd.date_range(
+                      pd.Timestamp.now().normalize()
+                      - pd.Timedelta(days=2),
+                      periods=2,
+                      freq="D"
+                  )
+
+                  def make_price_data(base_price):
+                      columns = {}
+
+                      for ticker, offset in [
+                          ("7203.T", 0),
+                          ("6758.T", 100)
+                      ]:
+                          columns[(ticker, "Open")] = [
+                              base_price + offset,
+                              base_price + offset + 1
+                          ]
+                          columns[(ticker, "High")] = [
+                              base_price + offset + 2,
+                              base_price + offset + 3
+                          ]
+                          columns[(ticker, "Low")] = [
+                              base_price + offset - 2,
+                              base_price + offset - 1
+                          ]
+                          columns[(ticker, "Close")] = [
+                              base_price + offset,
+                              base_price + offset + 1
+                          ]
+                          columns[(ticker, "Volume")] = [
+                              1000000,
+                              1100000
+                          ]
+
+                      result = pd.DataFrame(
+                          columns,
+                          index=dates
+                      )
+
+                      result.columns = pd.MultiIndex.from_tuples(
+                          result.columns
+                      )
+
+                      result.index.name = "Date"
+                      return result
+
+                  current_price_data = {
+                      "value": make_price_data(1000)
+                  }
+
+                  app.yf.download = lambda *args, **kwargs: (
+                      current_price_data["value"]
+                  )
+
+                  symbols = pd.DataFrame({
+                      "コード": ["7203", "6758"]
+                  })
+
+                  # 初回登録
+                  print("=== 株価データ初回登録テスト ===")
+
+                  db.update_prices(symbols)
+
+                  with duckdb.connect(db_path) as conn:
+                      first_count = conn.execute(
+                          "SELECT COUNT(*) FROM prices"
+                      ).fetchone()[0]
+
+                  print("初回登録レコード数:", first_count)
+
+                  if first_count != 4:
+                      raise RuntimeError(
+                          f"初回登録件数が不正です: {first_count}"
+                      )
+
+                  # 既存レコードの再更新
+                  print("=== 株価データ再更新テスト ===")
+
+                  current_price_data["value"] = make_price_data(2000)
+
+                  db.update_prices(symbols)
+
+                  with duckdb.connect(db_path) as conn:
+                      second_count = conn.execute(
+                          "SELECT COUNT(*) FROM prices"
+                      ).fetchone()[0]
+
+                      updated_close = conn.execute(
+                          """
+                          SELECT close
+                          FROM prices
+                          WHERE code = '7203'
+                          ORDER BY date DESC
+                          LIMIT 1
+                          """
+                      ).fetchone()[0]
+
+                  print("再更新後レコード数:", second_count)
+                  print("再更新後7203終値:", updated_close)
+
+                  if second_count != 4:
+                      raise RuntimeError(
+                          "再更新でレコード数が変化しました"
+                      )
+
+                  if updated_close != 2001:
+                      raise RuntimeError(
+                          "再更新後の株価が反映されていません"
+                      )
+
+                  print("株価の新規登録・再更新成功")
+
+                  # マクロデータ取得処理
+                  print("=== マクロデータ取得処理テスト ===")
+
+                  def mock_macro_download(ticker, **kwargs):
+                      if ticker in ["^JNIV", "JPY=X"]:
+                          return pd.DataFrame(
+                              {
+                                  "Close": [100.0, 101.0]
+                              },
+                              index=dates
+                          )
+
+                      return pd.DataFrame()
+
+                  app.yf.download = mock_macro_download
+
+                  macro_df = db.update_macro_data_jp()
+
+                  print("マクロデータ列:", list(macro_df.columns))
+                  print("マクロデータ行数:", len(macro_df))
+
+                  if "Macro_VXJ" not in macro_df.columns:
+                      raise RuntimeError(
+                          "Macro_VXJが取得できません"
+                      )
+
+                  if "Macro_JPY" not in macro_df.columns:
+                      raise RuntimeError(
+                          "Macro_JPYが取得できません"
+                      )
+
+                  if macro_df.empty:
+                      raise RuntimeError(
+                          "マクロデータが空です"
+                      )
+
+                  print("マクロデータ処理成功")
+
+                  # 決算日一括取得処理
+                  print("=== 決算日一括取得処理テスト ===")
+
+                  future_date = (
+                      pd.Timestamp.now().normalize()
+                      + pd.Timedelta(days=20)
+                  )
+
+                  class MockTicker:
+                      @property
+                      def calendar(self):
+                          return pd.DataFrame({
+                              "Earnings Date": [future_date]
+                          })
+
+                  class MockTickers:
+                      def __init__(self, ticker_string):
+                          self.tickers = {
+                              ticker: MockTicker()
+                              for ticker in ticker_string.split()
+                          }
+
+                  app.yf.Tickers = MockTickers
+
+                  screener = StockScreener()
+
+                  earnings = (
+                      screener._fetch_all_fundamentals_batch(
+                          ["7203.T", "6758.T"]
+                      )
+                  )
+
+                  print("決算データ取得件数:", len(earnings))
+                  print("決算データ:", earnings)
+
+                  if len(earnings) != 2:
+                      raise RuntimeError(
+                          "決算データの取得件数が不正です"
+                      )
+
+                  for ticker in ["7203.T", "6758.T"]:
+                      if "days_to_earnings" not in earnings[ticker]:
+                          raise RuntimeError(
+                              f"{ticker} の決算データが不正です"
+                          )
+
+                  print("決算日一括取得処理成功")
+
+          finally:
+              # モジュールの関数を必ず元に戻す
+              app.yf.download = original_download
+              app.yf.Tickers = original_tickers
+              app.time.sleep = original_sleep
+
+          print("=== Python 3.14 データ更新互換性テスト成功 ===")
+          PY
