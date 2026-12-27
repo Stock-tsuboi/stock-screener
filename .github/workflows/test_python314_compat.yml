@@ -35,6 +35,7 @@ jobs:
         with:
           path: |
             market.db*
+            model_v2.pkl
             cache/
           key: python314-data-readonly-${{ github.run_id }}
           restore-keys: |
