@@ -1,0 +1,86 @@
+name: Python 3.14 Compatibility Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Install current library versions
+        run: |
+          python -m pip install \
+            numpy==2.4.6 \
+            pandas==3.1.2 \
+            scipy==1.17.1 \
+            scikit-learn==1.9.1 \
+            joblib==1.6.0 \
+            requests==2.34.2 \
+            duckdb==2.0.1 \
+            yfinance==1.9.0 \
+            beautifulsoup4==4.15.0 \
+            lxml==6.2.1
+
+      - name: Restore existing AI models
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            model_v2.pkl
+            return_model_v1.pkl
+          key: python314-readonly-${{ github.run_id }}
+          restore-keys: |
+            stock-model-Linux-v3-
+
+      - name: Test model loading and prediction
+        run: |
+          python - <<'PY'
+          import os
+          import joblib
+          import numpy as np
+          import pandas as pd
+          import scipy
+          import sklearn
+
+          print("Python:", __import__("sys").version)
+          print("NumPy:", np.__version__)
+          print("pandas:", pd.__version__)
+          print("SciPy:", scipy.__version__)
+          print("scikit-learn:", sklearn.__version__)
+          print("joblib:", joblib.__version__)
+
+          for path in ["model_v2.pkl", "return_model_v1.pkl"]:
+              if not os.path.exists(path):
+                  raise FileNotFoundError(path)
+
+          model = joblib.load("model_v2.pkl")
+          return_model = joblib.load("return_model_v1.pkl")
+
+          features = list(model.feature_names_in_)
+          x = pd.DataFrame(
+              np.zeros((1, len(features))),
+              columns=features
+          )
+
+          probabilities = model.predict_proba(x)
+          print("分類モデル予測:", probabilities)
+
+          return_features = list(return_model.feature_names_in_)
+          xr = pd.DataFrame(
+              np.zeros((1, len(return_features))),
+              columns=return_features
+          )
+
+          prediction = return_model.predict(xr)
+          print("回帰モデル予測:", prediction)
+
+          print("Python 3.14 モデル互換性テスト成功")
+          PY
