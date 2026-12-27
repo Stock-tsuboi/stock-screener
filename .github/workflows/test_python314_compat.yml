@@ -426,204 +426,139 @@ jobs:
               PY
     
           - name: Test Python 3.14 model training and serialization
-            run: |
-              python - <<'PY'
-              import os
-              import tempfile
-              import numpy as np
-              import pandas as pd
-              import joblib
-    
-              from sklearn.ensemble import (
-                  RandomForestClassifier,
-                  RandomForestRegressor
-              )
-              from sklearn.calibration import CalibratedClassifierCV
-              from sklearn.model_selection import TimeSeriesSplit
-    
-              print("=== Python 3.14 モデル再学習・保存テスト ===")
-    
-              rng = np.random.default_rng(42)
-    
-              feature_cols = [
-                  f"feature_{i}" for i in range(36)
-              ]
-    
-              unique_dates = pd.date_range(
-                  "2025-01-01",
-                  periods=160,
-                  freq="B"
-              )
-    
-              X_raw = rng.normal(size=(160 * 8, 36))
-    
-              X = pd.DataFrame(
-                  X_raw,
-                  columns=feature_cols,
-                  index=np.repeat(unique_dates, 8)
-              )
-    
-              signal = (
-                  X_raw[:, 0] * 0.8
-                  + X_raw[:, 1] * 0.5
-                  + rng.normal(scale=0.8, size=len(X_raw))
-              )
-    
-              y = pd.Series(
-                  (signal > 0).astype(int),
-                  index=X.index
-              )
-    
-              y_return = pd.Series(
-                  rng.normal(0.01, 0.05, len(X)),
-                  index=X.index
-              )
-    
-              print("学習データ件数:", len(X))
-              print("特徴量数:", len(feature_cols))
-              print("Target=1件数:", int(y.sum()))
-    
-              dates = pd.DatetimeIndex(
-                  pd.to_datetime(X.index)
-              ).normalize()
-    
-              sorted_dates = pd.Index(
-                  dates.unique()
-              ).sort_values()
-    
-              n_splits = 3
-              gap = 10
-    
-              test_size = (
-                  len(sorted_dates) - gap * n_splits
-              ) // (n_splits + 1)
-    
-              splitter = TimeSeriesSplit(
-                  n_splits=n_splits,
-                  gap=gap,
-                  test_size=test_size
-              )
-    
-              validation_cv = []
-    
-              for train_idx, valid_idx in splitter.split(sorted_dates):
-                  train_dates = sorted_dates[train_idx]
-                  valid_dates = sorted_dates[valid_idx]
-    
-                  train_rows = np.flatnonzero(
-                      dates.isin(train_dates)
-                  )
-    
-                  valid_rows = np.flatnonzero(
-                      dates.isin(valid_dates)
-                  )
-    
-                  validation_cv.append(
-                      (train_rows, valid_rows)
-                  )
-    
-              print("時系列分割数:", len(validation_cv))
-    
-              print("=== 分類モデル学習 ===")
-    
-              base_model = RandomForestClassifier(
-                  n_estimators=500,
-                  max_depth=None,
-                  min_samples_leaf=3,
-                  min_samples_split=10,
-                  max_features="sqrt",
-                  bootstrap=True,
-                  n_jobs=2,
-                  random_state=42,
-                  class_weight="balanced_subsample"
-              )
-    
-              classifier = CalibratedClassifierCV(
-                  estimator=base_model,
-                  method="sigmoid",
-                  cv=validation_cv
-              )
-    
-              classifier.fit(X, y)
-              classifier.target_version = 2
-    
-              print("分類モデル学習成功")
-    
-              print("=== 回帰モデル学習 ===")
-    
-              return_model = RandomForestRegressor(
-                  n_estimators=500,
-                  max_depth=None,
-                  min_samples_leaf=3,
-                  min_samples_split=10,
-                  max_features="sqrt",
-                  bootstrap=True,
-                  n_jobs=-1,
-                  random_state=42
-              )
-    
-              return_model.fit(X, y_return)
-    
-              print("回帰モデル学習成功")
-    
-              print("=== 一時領域への保存・再読み込み ===")
-    
-              with tempfile.TemporaryDirectory() as temp_dir:
-                  classifier_path = os.path.join(
-                      temp_dir,
-                      "model_v2.pkl"
-                  )
-    
-                  return_path = os.path.join(
-                      temp_dir,
-                      "return_model_v1.pkl"
-                  )
-    
-                  joblib.dump(classifier, classifier_path)
-                  joblib.dump(return_model, return_path)
-    
-                  loaded_classifier = joblib.load(
-                      classifier_path
-                  )
-    
-                  loaded_return_model = joblib.load(
-                      return_path
-                  )
-    
-                  probabilities = loaded_classifier.predict_proba(
-                      X.iloc[-20:]
-                  )
-    
-                  predictions = loaded_return_model.predict(
-                      X.iloc[-20:]
-                  )
-    
-                  if probabilities.shape != (20, 2):
-                      raise RuntimeError(
-                          "分類モデルの再読み込み後の出力形状が不正です"
-                      )
-    
-                  if len(predictions) != 20:
-                      raise RuntimeError(
-                          "回帰モデルの再読み込み後の出力件数が不正です"
-                      )
-    
-                  if not np.isfinite(probabilities).all():
-                      raise RuntimeError(
-                          "分類モデルの出力に異常値があります"
-                      )
-    
-                  if not np.isfinite(predictions).all():
-                      raise RuntimeError(
-                          "回帰モデルの出力に異常値があります"
-                      )
-    
-                  if loaded_classifier.target_version != 2:
-                      raise RuntimeError(
-                          "target_versionが保存・復元されていません"
-                      )
-    
-              print("分類モデル：保存・再読み込み・推論成功")
-              print("回帰モデル：保存・再読み込み・推論成功")
-              print("=== Python 3.14 モデル学習・保存テスト成功 ===")
-              PY
+        run: |
+          python - <<'PY'
+          import os
+          import tempfile
+          import numpy as np
+          import pandas as pd
+          import joblib
+
+          from sklearn.ensemble import (
+              RandomForestClassifier,
+              RandomForestRegressor
+          )
+          from sklearn.calibration import CalibratedClassifierCV
+          from sklearn.model_selection import TimeSeriesSplit
+
+          print("=== Python 3.14 モデル再学習・保存テスト ===")
+
+          rng = np.random.default_rng(42)
+          feature_cols = [f"feature_{i}" for i in range(36)]
+
+          unique_dates = pd.date_range(
+              "2025-01-01", periods=160, freq="B"
+          )
+
+          X_raw = rng.normal(size=(160 * 8, 36))
+          X = pd.DataFrame(
+              X_raw,
+              columns=feature_cols,
+              index=np.repeat(unique_dates, 8)
+          )
+
+          signal = (
+              X_raw[:, 0] * 0.8
+              + X_raw[:, 1] * 0.5
+              + rng.normal(scale=0.8, size=len(X_raw))
+          )
+
+          y = pd.Series(
+              (signal > 0).astype(int), index=X.index
+          )
+          y_return = pd.Series(
+              rng.normal(0.01, 0.05, len(X)), index=X.index
+          )
+
+          dates = pd.DatetimeIndex(X.index).normalize()
+          sorted_dates = pd.Index(dates.unique()).sort_values()
+
+          splitter = TimeSeriesSplit(
+              n_splits=3,
+              gap=10,
+              test_size=(len(sorted_dates) - 30) // 4
+          )
+
+          validation_cv = []
+
+          for train_idx, valid_idx in splitter.split(sorted_dates):
+              train_dates = sorted_dates[train_idx]
+              valid_dates = sorted_dates[valid_idx]
+
+              train_rows = np.flatnonzero(dates.isin(train_dates))
+              valid_rows = np.flatnonzero(dates.isin(valid_dates))
+
+              validation_cv.append((train_rows, valid_rows))
+
+          print("学習データ件数:", len(X))
+          print("特徴量数:", len(feature_cols))
+          print("時系列分割数:", len(validation_cv))
+
+          base_model = RandomForestClassifier(
+              n_estimators=500,
+              max_depth=None,
+              min_samples_leaf=3,
+              min_samples_split=10,
+              max_features="sqrt",
+              bootstrap=True,
+              n_jobs=2,
+              random_state=42,
+              class_weight="balanced_subsample"
+          )
+
+          classifier = CalibratedClassifierCV(
+              estimator=base_model,
+              method="sigmoid",
+              cv=validation_cv
+          )
+
+          classifier.fit(X, y)
+          classifier.target_version = 2
+          print("分類モデル学習成功")
+
+          return_model = RandomForestRegressor(
+              n_estimators=500,
+              max_depth=None,
+              min_samples_leaf=3,
+              min_samples_split=10,
+              max_features="sqrt",
+              bootstrap=True,
+              n_jobs=-1,
+              random_state=42
+          )
+
+          return_model.fit(X, y_return)
+          print("回帰モデル学習成功")
+
+          with tempfile.TemporaryDirectory() as temp_dir:
+              classifier_path = os.path.join(temp_dir, "model_v2.pkl")
+              return_path = os.path.join(temp_dir, "return_model_v1.pkl")
+
+              joblib.dump(classifier, classifier_path)
+              joblib.dump(return_model, return_path)
+
+              loaded_classifier = joblib.load(classifier_path)
+              loaded_return_model = joblib.load(return_path)
+
+              probabilities = loaded_classifier.predict_proba(X.iloc[-20:])
+              predictions = loaded_return_model.predict(X.iloc[-20:])
+
+              if probabilities.shape != (20, 2):
+                  raise RuntimeError("分類モデルの出力形状が不正です")
+
+              if len(predictions) != 20:
+                  raise RuntimeError("回帰モデルの出力件数が不正です")
+
+              if not np.isfinite(probabilities).all():
+                  raise RuntimeError("分類モデルの出力に異常値があります")
+
+              if not np.isfinite(predictions).all():
+                  raise RuntimeError("回帰モデルの出力に異常値があります")
+
+              if loaded_classifier.target_version != 2:
+                  raise RuntimeError("target_versionの復元に失敗しました")
+
+          print("分類モデル：保存・再読み込み・推論成功")
+          print("回帰モデル：保存・再読み込み・推論成功")
+          print("=== Python 3.14 モデル学習・保存テスト成功 ===")
+          PY
