@@ -1,3 +1,4 @@
+
 name: Python 3.14 Full Screener Compatibility Test
 
 on:
@@ -622,4 +623,95 @@ jobs:
               app.time.sleep = original_sleep
 
           print("=== Python 3.14 データ更新互換性テスト成功 ===")
+          PY
+
+      - name: Test Python 3.14 full model preparation diagnostics
+        env:
+          RUN_REVERSAL_DIAGNOSTICS: "1"
+        run: |
+          python - <<'PY'
+          import hashlib
+          import os
+          import sys
+
+          import duckdb
+
+          from stock_screener import Config, StockScreener
+
+          def sha256_file(path):
+              digest = hashlib.sha256()
+              with open(path, "rb") as file:
+                  for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+          print("=== Python 3.14 _prepare_model 実データ診断テスト ===")
+          print("Python:", sys.version)
+
+          if os.getenv("RUN_REVERSAL_DIAGNOSTICS") != "1":
+              raise RuntimeError("診断モードが有効になっていません")
+
+          if not os.path.isfile(Config.DB_PATH):
+              raise FileNotFoundError(Config.DB_PATH)
+
+          model_paths = [
+              Config.MODEL_PATH,
+              Config.RETURN_MODEL_PATH,
+          ]
+
+          for path in model_paths:
+              if not os.path.isfile(path):
+                  raise FileNotFoundError(path)
+
+          before_hashes = {
+              path: sha256_file(path)
+              for path in model_paths
+          }
+
+          screener = StockScreener()
+
+          # このテストではDBを読むだけにし、更新処理は呼び出さない。
+          screener.db._get_connection = lambda: duckdb.connect(
+              Config.DB_PATH,
+              read_only=True,
+          )
+
+          with screener.db._get_connection() as conn:
+              record_count = conn.execute(
+                  "SELECT COUNT(*) FROM prices"
+              ).fetchone()[0]
+
+          print("DBレコード数:", record_count)
+
+          if record_count <= 0:
+              raise RuntimeError("DBに株価データがありません")
+
+          symbols = screener._load_symbols()
+          print("対象銘柄数:", len(symbols))
+
+          all_data = screener.db.load_all_data(symbols)
+          print("読み込み銘柄数:", len(all_data))
+
+          if not all_data:
+              raise RuntimeError("学習用の株価データを読み込めません")
+
+          print("=== _prepare_model 実行開始 ===")
+          result = screener._prepare_model(all_data)
+          print("_prepare_model 戻り値:", result)
+
+          if result is not True:
+              raise RuntimeError("_prepare_model が成功を返しませんでした")
+
+          after_hashes = {
+              path: sha256_file(path)
+              for path in model_paths
+          }
+
+          if before_hashes != after_hashes:
+              raise RuntimeError(
+                  "診断テスト中に既存モデルファイルが変更されました"
+              )
+
+          print("既存モデルファイル：変更なし")
+          print("=== Python 3.14 _prepare_model 実データ診断テスト成功 ===")
           PY
