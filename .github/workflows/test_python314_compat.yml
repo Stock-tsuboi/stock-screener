@@ -378,7 +378,6 @@ jobs:
 
           print("=== Python 3.14 データ更新互換性テスト ===")
 
-          # Yahoo Financeへの実接続確認
           print("=== Yahoo Finance 接続確認 ===")
 
           try:
@@ -399,7 +398,6 @@ jobs:
               print("Yahoo Finance 接続確認：通信エラー")
               print(type(e).__name__, str(e))
 
-          # 元の関数を保存
           original_download = app.yf.download
           original_tickers = app.yf.Tickers
           original_sleep = app.time.sleep
@@ -414,7 +412,6 @@ jobs:
 
                   db = DatabaseManager(db_path)
 
-                  # テスト中の待機を無効化
                   app.time.sleep = lambda _: None
 
                   dates = pd.date_range(
@@ -476,7 +473,6 @@ jobs:
                       "コード": ["7203", "6758"]
                   })
 
-                  # 初回登録
                   print("=== 株価データ初回登録テスト ===")
 
                   db.update_prices(symbols)
@@ -493,7 +489,6 @@ jobs:
                           f"初回登録件数が不正です: {first_count}"
                       )
 
-                  # 既存レコードの再更新
                   print("=== 株価データ再更新テスト ===")
 
                   current_price_data["value"] = make_price_data(2000)
@@ -530,7 +525,6 @@ jobs:
 
                   print("株価の新規登録・再更新成功")
 
-                  # マクロデータ取得処理
                   print("=== マクロデータ取得処理テスト ===")
 
                   def mock_macro_download(ticker, **kwargs):
@@ -568,7 +562,6 @@ jobs:
 
                   print("マクロデータ処理成功")
 
-                  # 決算日一括取得処理
                   print("=== 決算日一括取得処理テスト ===")
 
                   future_date = (
@@ -617,7 +610,6 @@ jobs:
                   print("決算日一括取得処理成功")
 
           finally:
-              # モジュールの関数を必ず元に戻す
               app.yf.download = original_download
               app.yf.Tickers = original_tickers
               app.time.sleep = original_sleep
@@ -625,93 +617,262 @@ jobs:
           print("=== Python 3.14 データ更新互換性テスト成功 ===")
           PY
 
-      - name: Test Python 3.14 full model preparation diagnostics
-        env:
-          RUN_REVERSAL_DIAGNOSTICS: "1"
+      - name: Test Python 3.14 normal full screening run in isolation
         run: |
           python - <<'PY'
           import hashlib
+          import logging
           import os
-          import sys
+          import re
+          import shutil
+          import tempfile
+          from pathlib import Path
 
-          import duckdb
+          import stock_screener as app
 
-          from stock_screener import Config, StockScreener
+          print("=== Python 3.14 通常run()隔離テスト ===")
+
+          workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          db_path = Path(app.Config.DB_PATH).resolve()
+          original_classifier = Path(app.Config.MODEL_PATH).resolve()
+          original_regressor = Path(app.Config.RETURN_MODEL_PATH).resolve()
+
+          if workspace not in db_path.parents:
+              raise RuntimeError(
+                  f"DBがGitHub Actions作業領域外です: {db_path}"
+              )
+
+          if not db_path.is_file():
+              raise FileNotFoundError(f"DBがありません: {db_path}")
+
+          for path in [original_classifier, original_regressor]:
+              if not path.is_file():
+                  raise FileNotFoundError(f"モデルがありません: {path}")
 
           def sha256_file(path):
               digest = hashlib.sha256()
               with open(path, "rb") as file:
-                  for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                  for chunk in iter(
+                      lambda: file.read(1024 * 1024),
+                      b""
+                  ):
                       digest.update(chunk)
               return digest.hexdigest()
 
-          print("=== Python 3.14 _prepare_model 実データ診断テスト ===")
-          print("Python:", sys.version)
-
-          if os.getenv("RUN_REVERSAL_DIAGNOSTICS") != "1":
-              raise RuntimeError("診断モードが有効になっていません")
-
-          if not os.path.isfile(Config.DB_PATH):
-              raise FileNotFoundError(Config.DB_PATH)
-
-          model_paths = [
-              Config.MODEL_PATH,
-              Config.RETURN_MODEL_PATH,
-          ]
-
-          for path in model_paths:
-              if not os.path.isfile(path):
-                  raise FileNotFoundError(path)
-
-          before_hashes = {
-              path: sha256_file(path)
-              for path in model_paths
+          original_hashes_before = {
+              str(path): sha256_file(path)
+              for path in [
+                  original_classifier,
+                  original_regressor
+              ]
           }
 
-          screener = StockScreener()
+          print("DBパス:", db_path)
+          print("分類モデル:", original_classifier)
+          print("回帰モデル:", original_regressor)
+          print("DBはActions作業領域内です。")
 
-          # このテストではDBを読むだけにし、更新処理は呼び出さない。
-          screener.db._get_connection = lambda: duckdb.connect(
-              Config.DB_PATH,
-              read_only=True,
+          captured_messages = []
+          captured_logs = []
+
+          class CaptureLogHandler(logging.Handler):
+              def emit(self, record):
+                  captured_logs.append(self.format(record))
+
+          log_handler = CaptureLogHandler()
+          log_handler.setFormatter(
+              logging.Formatter("%(levelname)s - %(message)s")
           )
 
-          with screener.db._get_connection() as conn:
-              record_count = conn.execute(
-                  "SELECT COUNT(*) FROM prices"
-              ).fetchone()[0]
+          root_logger = logging.getLogger()
+          root_logger.addHandler(log_handler)
 
-          print("DBレコード数:", record_count)
-
-          if record_count <= 0:
-              raise RuntimeError("DBに株価データがありません")
-
-          symbols = screener._load_symbols()
-          print("対象銘柄数:", len(symbols))
-
-          all_data = screener.db.load_all_data(symbols)
-          print("読み込み銘柄数:", len(all_data))
-
-          if not all_data:
-              raise RuntimeError("学習用の株価データを読み込めません")
-
-          print("=== _prepare_model 実行開始 ===")
-          result = screener._prepare_model(all_data)
-          print("_prepare_model 戻り値:", result)
-
-          if result is not True:
-              raise RuntimeError("_prepare_model が成功を返しませんでした")
-
-          after_hashes = {
-              path: sha256_file(path)
-              for path in model_paths
-          }
-
-          if before_hashes != after_hashes:
-              raise RuntimeError(
-                  "診断テスト中に既存モデルファイルが変更されました"
+          def capture_line(message):
+              message = str(message)
+              captured_messages.append(message)
+              print(
+                  "LINE送信は実行せず捕捉:",
+                  "文字数=",
+                  len(message)
               )
 
-          print("既存モデルファイル：変更なし")
-          print("=== Python 3.14 _prepare_model 実データ診断テスト成功 ===")
+          app.send_line = capture_line
+          app.Config.LINE_ACCESS_TOKEN = None
+
+          os.environ.pop("RUN_REVERSAL_DIAGNOSTICS", None)
+
+          try:
+              with tempfile.TemporaryDirectory(
+                  prefix="python314_full_run_"
+              ) as temp_dir:
+
+                  temp_path = Path(temp_dir)
+                  temp_classifier = temp_path / "model_v2.pkl"
+                  temp_regressor = temp_path / "return_model_v1.pkl"
+                  temp_history = temp_path / "recommendation_history.csv"
+
+                  shutil.copy2(
+                      original_classifier,
+                      temp_classifier
+                  )
+                  shutil.copy2(
+                      original_regressor,
+                      temp_regressor
+                  )
+
+                  app.Config.MODEL_PATH = str(temp_classifier)
+                  app.Config.RETURN_MODEL_PATH = str(temp_regressor)
+                  app.Config.HISTORY_PATH = str(temp_history)
+
+                  # 古いモデルの経過日数だけを理由とした再学習を避ける。
+                  # 特徴量やモデル仕様が不一致の場合の再学習先も一時フォルダ。
+                  app.Config.RETRAIN_DAYS = 10**6
+
+                  print("一時分類モデル:", temp_classifier)
+                  print("一時回帰モデル:", temp_regressor)
+                  print("一時履歴ファイル:", temp_history)
+                  print("RUN_REVERSAL_DIAGNOSTICS: 無効")
+                  print("LINE実送信: 無効")
+                  print("=== 通常のStockScreener().run()開始 ===")
+
+                  screener = app.StockScreener()
+                  screener.run()
+
+                  print("=== StockScreener().run()終了 ===")
+
+                  update_logs = [
+                      line
+                      for line in captured_logs
+                      if "株価データの更新完了:" in line
+                  ]
+
+                  if not update_logs:
+                      raise RuntimeError(
+                          "株価データ更新完了ログを確認できません"
+                      )
+
+                  update_match = re.search(
+                      r"株価データの更新完了:\s*合計\s*(\d+)\s*銘柄",
+                      "\n".join(update_logs)
+                  )
+
+                  if update_match is None:
+                      raise RuntimeError(
+                          "株価データ更新銘柄数をログから読み取れません"
+                      )
+
+                  updated_symbols = int(update_match.group(1))
+                  print("株価データ更新処理銘柄数:", updated_symbols)
+
+                  if updated_symbols <= 0:
+                      raise RuntimeError(
+                          "株価データ更新処理銘柄数が0です"
+                      )
+
+                  failed_logs = [
+                      line
+                      for line in captured_logs
+                      if "取得失敗銘柄数:" in line
+                  ]
+
+                  if failed_logs:
+                      print("=== 株価取得失敗ログ ===")
+                      for line in failed_logs:
+                          print(line)
+                  else:
+                      print("株価取得失敗ログ: なし")
+
+                  feature_logs = [
+                      line
+                      for line in captured_logs
+                      if "処理済み銘柄数:" in line
+                  ]
+
+                  if not feature_logs:
+                      raise RuntimeError(
+                          "通常の特徴量生成完了ログがありません"
+                      )
+
+                  feature_match = re.search(
+                      r"処理済み銘柄数:\s*(\d+)",
+                      "\n".join(feature_logs)
+                  )
+
+                  if feature_match is None:
+                      raise RuntimeError(
+                          "特徴量生成銘柄数を読み取れません"
+                      )
+
+                  feature_symbols = int(feature_match.group(1))
+                  print("特徴量生成成功銘柄数:", feature_symbols)
+
+                  if feature_symbols <= 0:
+                      raise RuntimeError(
+                          "特徴量生成成功銘柄数が0です"
+                      )
+
+                  if not captured_messages:
+                      raise RuntimeError(
+                          "LINE通知内容が捕捉されていません"
+                      )
+
+                  expected_prefix = "【AI厳選銘柄ランキング】"
+
+                  if not any(
+                      message.startswith(expected_prefix)
+                      for message in captured_messages
+                  ):
+                      raise RuntimeError(
+                          "通常の最終ランキング通知を確認できません"
+                      )
+
+                  print("通常ランキング通知の生成を確認しました。")
+
+                  if not temp_history.is_file():
+                      raise RuntimeError(
+                          "一時履歴ファイルが作成されていません"
+                      )
+
+                  if temp_history.stat().st_size <= 0:
+                      raise RuntimeError(
+                          "一時履歴ファイルが空です"
+                      )
+
+                  print(
+                      "一時履歴ファイルサイズ:",
+                      temp_history.stat().st_size
+                  )
+
+                  for path in [
+                      temp_classifier,
+                      temp_regressor
+                  ]:
+                      if not path.is_file():
+                          raise RuntimeError(
+                              f"一時モデルファイルがありません: {path}"
+                          )
+
+                  print("一時モデルファイルの存在を確認しました。")
+
+          finally:
+              root_logger.removeHandler(log_handler)
+
+          original_hashes_after = {
+              str(path): sha256_file(path)
+              for path in [
+                  original_classifier,
+                  original_regressor
+              ]
+          }
+
+          if original_hashes_before != original_hashes_after:
+              raise RuntimeError(
+                  "元のモデルファイルが変更されています"
+              )
+
+          print("元の分類・回帰モデルファイル: 変更なし")
+          print("LINE実送信: なし")
+          print("履歴ファイル: 一時フォルダ内のみ")
+          print("DB更新: GitHub Actions作業領域内のみ")
+          print("=== Python 3.14 通常run()隔離テスト成功 ===")
           PY
