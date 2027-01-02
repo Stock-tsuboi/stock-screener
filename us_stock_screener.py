@@ -427,6 +427,103 @@ class DatabaseManager:
                     except Exception as e:
                         logger.error(f"Batch processing error at index {i}: {e}")
 
+            # --- 取得欠落の補完（詳細は _fill_price_gaps 参照）---
+            # 調整基準是正の後に行うことで、補完行と既存行の調整基準をそろえる。
+            self._fill_price_gaps(conn, tickers_list)
+
+    def _trading_calendar(self):
+        """S&P 500の取引日から市場カレンダーを作る。
+
+        休場日はカレンダーに現れないため、休場日を欠落と誤認しない。
+        取得に失敗した場合は空リストを返し、補完自体を行わない
+        （誤った補完より、補完しない方を選ぶ）。
+        """
+        try:
+            idx = yf.download("^GSPC", period="2y", auto_adjust=True,
+                              progress=False, timeout=15)
+            if idx is None or idx.empty:
+                return []
+            dates = pd.DatetimeIndex(idx.index).tz_localize(None).normalize()
+            return sorted(set(dates))
+        except Exception as e:
+            logger.error(f"市場カレンダー取得エラー: {e}")
+            return []
+
+    def _fill_price_gaps(self, conn, tickers_list, max_tickers_per_run=100):
+        """5日取得の窓から外れた取得欠落を検出して補完する。
+
+        - 欠落判定: 市場カレンダーの取引日のうち、銘柄の既存期間
+          （最古日〜最新日）の内側にありながらDBに無い日（内部欠落）と、
+          最新日が直近5取引日より古い場合の末尾欠落。
+          上場前の日付は既存期間の外なので欠落とみなさない。
+        - 補完取得: 欠落区間だけを start/end で指定して取得する。
+          取得期間を一律に延長しない。
+        - 冪等性: ON CONFLICT DO NOTHING で挿入するため、再実行しても
+          結果は変わらない。補完済みの欠落は次回検出されない。
+        - 売買停止などで実際にデータが無い日は補完できない。その銘柄は
+          次回も対象になり得るため、1回の実行で補完を試みる銘柄数に
+          上限を設けて実行時間を bound する。
+        - 選定ロジック、特徴量、ラベル、閾値、ランキングは変更しない。
+        """
+        calendar = self._trading_calendar()
+        if len(calendar) < 10:
+            return
+        cal_set = set(calendar)
+        # 直近5取引日は通常の5日取得で埋まるため、末尾欠落の判定から除く
+        trailing_cutoff = calendar[-6]
+
+        existing = {}
+        for code, d in conn.execute(
+                "SELECT code, date FROM prices").fetchall():
+            existing.setdefault(code, set()).add(pd.Timestamp(d).normalize())
+
+        targets = []  # (code, earliest_missing, latest_missing)
+        for code in tickers_list:
+            dates = existing.get(code)
+            if not dates:
+                continue  # 履歴不足は通常取得（2年分）の担当
+            lo, hi = min(dates), max(dates)
+            missing = [d for d in calendar
+                       if lo < d < hi and d not in dates]
+            if hi < trailing_cutoff:
+                missing += [d for d in calendar
+                            if hi < d <= trailing_cutoff and d not in dates]
+            if missing:
+                targets.append((code, min(missing), max(missing)))
+
+        if not targets:
+            return
+        targets.sort(key=lambda t: t[1])
+        logger.info(f"取得欠落の補完対象: {len(targets)} 銘柄"
+                    f"（今回試行 {min(len(targets), max_tickers_per_run)} 銘柄）")
+
+        for code, start, end in targets[:max_tickers_per_run]:
+            try:
+                df = yf.download(code, start=start,
+                                 end=end + pd.Timedelta(days=1),
+                                 auto_adjust=True, progress=False, timeout=15)
+                if df is None or df.empty:
+                    continue
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
+                if "Adj Close" in df.columns:
+                    df = df.drop(columns=["Adj Close"])
+                df = df.dropna().reset_index()
+                if df.empty:
+                    continue
+                df.columns = ["date", "open", "high", "low", "close", "volume"]
+                df["code"] = code
+                df = df.drop_duplicates(subset=["code", "date"], keep="last")
+                conn.register("tmp_gap", df[["code", "date", "open", "high",
+                                              "low", "close", "volume"]])
+                conn.execute(
+                    "INSERT INTO prices SELECT * FROM tmp_gap "
+                    "ON CONFLICT DO NOTHING")
+                conn.unregister("tmp_gap")
+                time.sleep(0.5)  # レートリミット回避
+            except Exception as e:
+                logger.error(f"欠落補完エラー: {e}")
+
     def load_all_data(self, symbols_df: pd.DataFrame) -> Dict[str, pd.DataFrame]:
         tickers = symbols_df["Ticker"].tolist()
         query = "SELECT code, date, open as Open, high as High, low as Low, close as Close, volume as Volume FROM prices WHERE code IN ? AND date >= CURRENT_DATE - INTERVAL 500 DAY ORDER BY code, date"
