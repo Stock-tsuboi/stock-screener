@@ -360,8 +360,54 @@ class DatabaseManager:
                         df_s["code"] = ticker
                         dfs_to_insert.append(df_s[["code", "date", "open", "high", "low", "close", "volume"]])
                     
+                    # --- 調整基準是正: 重なる日付で既存行と新規取得のclose比が
+                    # 1からずれていれば分割・配当で調整基準が変わったとみなし、
+                    # その銘柄だけ2年分を再取得して既存行を置き換える。
+                    # 冪等性: 置換後は重なり比が1になるため再実行で再置換しない。
+                    # 古い価格の上書き防止: 再取得の最新日が既存最新日より古い場合は置換しない。
+                    refresh = []
+                    for df_s in dfs_to_insert:
+                        code = df_s["code"].iloc[0]
+                        existing = conn.execute(
+                            "SELECT date, close FROM prices WHERE code = ?", [code]).df()
+                        if existing.empty:
+                            continue
+                        m = df_s.merge(existing, on="date", suffixes=("_new", "_old"))
+                        m = m[(m["close_old"] > 0) & (m["close_new"] > 0)]
+                        if len(m) >= 2:
+                            ratio = (m["close_new"] / m["close_old"]).median()
+                            if abs(ratio - 1.0) > 1e-6:
+                                refresh.append(code)
+                    for code in refresh:
+                        full = yf.download(code, period="2y", auto_adjust=True,
+                                           progress=False, timeout=15)
+                        if full is None or full.empty:
+                            continue
+                        if isinstance(full.columns, pd.MultiIndex):
+                            full.columns = full.columns.get_level_values(0)
+                        if "Adj Close" in full.columns:
+                            full = full.drop(columns=["Adj Close"])
+                        full = full.dropna().reset_index()
+                        full.columns = ["date", "open", "high", "low", "close", "volume"]
+                        full["code"] = code
+                        full = full.drop_duplicates(subset=["code", "date"], keep="last")
+                        db_max = conn.execute(
+                            "SELECT MAX(date) FROM prices WHERE code = ?", [code]).fetchone()[0]
+                        if db_max is not None and pd.Timestamp(full["date"].max()) < pd.Timestamp(db_max):
+                            continue
+                        conn.execute("BEGIN TRANSACTION")
+                        try:
+                            conn.execute("DELETE FROM prices WHERE code = ?", [code])
+                            conn.register("tmp_full", full[["code", "date", "open", "high", "low", "close", "volume"]])
+                            conn.execute("INSERT INTO prices SELECT * FROM tmp_full ON CONFLICT DO NOTHING")
+                            conn.unregister("tmp_full")
+                            conn.execute("COMMIT")
+                        except Exception:
+                            conn.execute("ROLLBACK")
+                            raise
                     if dfs_to_insert:
-                        merged = pd.concat(dfs_to_insert)
+                        merged = pd.concat(dfs_to_insert).drop_duplicates(
+                            subset=["code", "date"], keep="last")
                         conn.register("tmp_df", merged)
                         conn.execute("INSERT INTO prices SELECT * FROM tmp_df ON CONFLICT DO NOTHING")
                         conn.unregister("tmp_df")
