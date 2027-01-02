@@ -1695,7 +1695,8 @@ class USStockScreener:
         jst = timezone(timedelta(hours=9))
         today_jst = datetime.now(jst).date()
         history_cols = ["date", "symbol", "highest_price", "entry_price",
-                        "status", "exit_date", "exit_reason", "exit_price"]
+                        "status", "exit_date", "exit_reason", "exit_price",
+                        "last_recommended_date"]
         history_df = pd.DataFrame(columns=history_cols)
         if os.path.exists(Config.HISTORY_PATH):
             history_df = pd.read_csv(Config.HISTORY_PATH)
@@ -1784,11 +1785,24 @@ class USStockScreener:
                         history_df.loc[mask, "exit_price"] = s_row['Close']
 
         if not buy_results.empty:
-            new_recs = pd.DataFrame({"date": [today_jst]*len(buy_results), "symbol": buy_results["symbol"].tolist(), 
-                                     "highest_price": buy_results["Close"].tolist(), "entry_price": buy_results["Close"].tolist(),
-                                     "status": ["監視中"]*len(buy_results), "exit_date": [None]*len(buy_results),
-                                     "exit_reason": [None]*len(buy_results), "exit_price": [None]*len(buy_results)})
-            history_df = pd.concat([history_df, new_recs]).drop_duplicates(subset=["date", "symbol"])
+            # 重複整理: 監視中の同一銘柄は新規行を作らず再推奨日だけ更新する。
+            # 終了後に再推奨された場合のみ新規行を作る（冪等: 同日再実行でも行は増えない）。
+            active_symbols = set(history_df.loc[history_df["status"] == "監視中", "symbol"]) if not history_df.empty else set()
+            new_rows = []
+            for _, b_row in buy_results.drop_duplicates(subset=["symbol"]).iterrows():
+                if b_row["symbol"] in active_symbols:
+                    mask = ((history_df["symbol"] == b_row["symbol"])
+                            & (history_df["status"] == "監視中"))
+                    history_df.loc[mask, "last_recommended_date"] = today_jst
+                else:
+                    new_rows.append({"date": today_jst, "symbol": b_row["symbol"],
+                                     "highest_price": b_row["Close"], "entry_price": b_row["Close"],
+                                     "status": "監視中", "exit_date": None,
+                                     "exit_reason": None, "exit_price": None,
+                                     "last_recommended_date": today_jst})
+                    active_symbols.add(b_row["symbol"])
+            if new_rows:
+                history_df = pd.concat([history_df, pd.DataFrame(new_rows)], ignore_index=True)
         
         history_df.to_csv(Config.HISTORY_PATH, index=False)
         
