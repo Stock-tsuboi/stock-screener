@@ -1708,9 +1708,43 @@ class USStockScreener:
             history_df = history_df[history_cols]
 
         # 売りシグナル・トレールストップ
-        if not history_df.empty and not sell_results.empty:
+        if not history_df.empty:
             active = history_df[(history_df["date"] < today_jst) & (history_df["status"] == "監視中")]
-            monitored = active.merge(sell_results, on='symbol', how='inner')
+            monitored = active.merge(sell_results, on='symbol', how='inner') if not sell_results.empty else active.iloc[0:0].copy()
+            # 母集団外監視: 当日の推論母集団にいない監視中銘柄も価格を取得して判定する。
+            # テクニカル指標が取れないため価格ベース判定のみ（急落・トレーリング・タイムストップ）。
+            # 取得失敗時は監視不能として監視中のまま残し、終了扱いにしない。
+            covered = set(monitored['symbol']) if not monitored.empty else set()
+            missing_symbols = sorted(set(active['symbol']) - covered)
+            if missing_symbols:
+                extra_rows = []
+                try:
+                    raw = yf.download(missing_symbols, period="5d", auto_adjust=True,
+                                      group_by="ticker", progress=False, timeout=15)
+                except Exception:
+                    raw = None
+                for sym in missing_symbols:
+                    try:
+                        sdf = raw[sym] if isinstance(raw.columns, pd.MultiIndex) else raw
+                        sdf = sdf.dropna(subset=["Close"])
+                        if len(sdf) < 1:
+                            continue
+                        close = float(sdf["Close"].iloc[-1])
+                        high = float(sdf["High"].iloc[-1]) if "High" in sdf.columns else close
+                        ret1 = float(sdf["Close"].iloc[-1] / sdf["Close"].iloc[-2] - 1) if len(sdf) >= 2 else 0.0
+                    except Exception:
+                        continue
+                    extra_rows.append({"symbol": sym, "Close": close, "High": high,
+                                       "ret1": ret1, "atr_ratio": np.nan,
+                                       "is_sell_signal": ret1 < -0.07,
+                                       "price_only": True})
+                if extra_rows:
+                    extra = active[active['symbol'].isin([r["symbol"] for r in extra_rows])].merge(
+                        pd.DataFrame(extra_rows), on='symbol', how='inner')
+                    monitored = pd.concat([monitored, extra], ignore_index=True)
+                unmonitored = len(missing_symbols) - len(extra_rows)
+                if unmonitored:
+                    logger.info(f"母集団外監視不能: {unmonitored}件（監視中のまま継続）")
             if not monitored.empty:
                 # highest_priceを当日価格でmax更新してから判定する（冪等: maxのため再実行で変わらない）
                 price_col = 'High' if 'High' in monitored.columns else 'Close'
@@ -1725,7 +1759,7 @@ class USStockScreener:
                 monitored['is_time_stop'] = monitored['holding_days'] >= Config.MAX_HOLDING_DAYS
                 
                 # トレールストップ判定
-                monitored['dynamic_stop_ratio'] = (monitored['atr_ratio'] * Config.TRAILING_STOP_ATR_MULT).clip(0.05, 0.15)
+                monitored['dynamic_stop_ratio'] = (monitored['atr_ratio'] * Config.TRAILING_STOP_ATR_MULT).clip(0.05, 0.15).fillna(0.05)
                 monitored['is_trailing'] = monitored['Close'] < monitored['highest_price'] * (1 - monitored['dynamic_stop_ratio'])
                 
                 to_sell = monitored[monitored['is_sell_signal'] | monitored['is_trailing'] | monitored['is_time_stop']]
@@ -1738,6 +1772,7 @@ class USStockScreener:
                         elif s_row['is_trailing']: reason = f"トレール下落(-{s_row['dynamic_stop_ratio']:.1%})"
                         elif s_row['ret1'] < -0.07: reason = f"急落({s_row['ret1']:.1%})"
                         
+                        if s_row.get('price_only', False) is True: reason = reason + "（母集団外・価格判定）"
                         msg.append(f"・{s_row['symbol']} 価格:${s_row['Close']:.2f} ({reason})")
                         # 履歴は削除せず、終了として記録する（冪等性: 終了行は再監視されない）
                         mask = ((history_df['symbol'] == s_row['symbol'])
