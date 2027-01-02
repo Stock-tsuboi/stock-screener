@@ -321,99 +321,111 @@ class DatabaseManager:
             # インデックスの作成（検索高速化）
             conn.execute("CREATE INDEX IF NOT EXISTS idx_us_prices_date ON prices (date)")
             
-            res = conn.execute("SELECT COUNT(*) FROM prices").fetchone()
-            # 米国株はデータ量が多いため、初回取得を2年に制限してレートリミットを回避
-            period_setting = "5d" if res[0] > 0 else "2y" 
-            
+            # --- 履歴不足の補完: 学習に必要な最低履歴(150日、推論100日より大きい)を
+            # 満たさない銘柄は、固定日数ではなく必要履歴の不足で判定して2年分を取得する。
+            # 上場直後で取得可能な履歴自体が150日未満の銘柄も対象になるが、
+            # ON CONFLICT DO NOTHINGのため再実行しても結果は変わらない(冪等)。
+            required_history = 150
+            counts = dict(conn.execute(
+                "SELECT code, COUNT(*) FROM prices GROUP BY code").fetchall())
+            short_tickers = [t for t in tickers_list
+                             if counts.get(t, 0) < required_history]
+            normal_tickers = [t for t in tickers_list
+                              if counts.get(t, 0) >= required_history]
+            work = [(normal_tickers, "5d"), (short_tickers, "2y")]
+            if short_tickers:
+                logger.info(f"履歴不足のため過去データを取得: {len(short_tickers)} 銘柄")
+
             batch_size = 30 # 米国株は1ティッカーあたりの負荷が高いためバッチサイズを縮小
-            for i in range(0, total_tickers, batch_size):
-                batch = tickers_list[i:i+batch_size]
-                if i % 60 == 0: # 2バッチごとに進捗を表示
-                    logger.info(f"株価取得進捗: {i}/{total_tickers} 銘柄完了...")
+            for group_tickers, period_setting in work:
+                for i in range(0, len(group_tickers), batch_size):
+                    batch = group_tickers[i:i+batch_size]
+                    if i % 60 == 0: # 2バッチごとに進捗を表示
+                        logger.info(f"株価取得進捗: {i}/{total_tickers} 銘柄完了...")
 
-                try:
-                    # auto_adjust=Trueを適用し、分割併合調整後の価格を取得
-                    df = yf.download(
-                        batch, 
-                        period=period_setting, 
-                        group_by="ticker", 
-                        auto_adjust=True, 
-                        progress=False, 
-                        threads=True,
-                        timeout=15 # 応答がない場合に15秒で切り上げる
-                    )
-                    if df is None or df.empty: continue
+                    try:
+                        # auto_adjust=Trueを適用し、分割併合調整後の価格を取得
+                        df = yf.download(
+                            batch, 
+                            period=period_setting, 
+                            group_by="ticker", 
+                            auto_adjust=True, 
+                            progress=False, 
+                            threads=True,
+                            timeout=15 # 応答がない場合に15秒で切り上げる
+                        )
+                        if df is None or df.empty: continue
 
-                    if not isinstance(df.columns, pd.MultiIndex) and len(batch) == 1:
-                        df.columns = pd.MultiIndex.from_product([[batch[0]], df.columns])
+                        if not isinstance(df.columns, pd.MultiIndex) and len(batch) == 1:
+                            df.columns = pd.MultiIndex.from_product([[batch[0]], df.columns])
 
-                    dfs_to_insert = []
-                    for ticker in batch:
-                        if ticker not in df.columns.get_level_values(0): continue
-                        df_s = df[ticker].dropna()
-                        # yfinanceが返すAdj Close列を削除して列数をDBに合わせる
-                        if "Adj Close" in df_s.columns:
-                            df_s = df_s.drop(columns=["Adj Close"])
-                        df_s = df_s.reset_index()
-                        if df_s.empty: continue
-                        df_s.columns = ["date", "open", "high", "low", "close", "volume"]
-                        df_s["code"] = ticker
-                        dfs_to_insert.append(df_s[["code", "date", "open", "high", "low", "close", "volume"]])
+                        dfs_to_insert = []
+                        for ticker in batch:
+                            if ticker not in df.columns.get_level_values(0): continue
+                            df_s = df[ticker].dropna()
+                            # yfinanceが返すAdj Close列を削除して列数をDBに合わせる
+                            if "Adj Close" in df_s.columns:
+                                df_s = df_s.drop(columns=["Adj Close"])
+                            df_s = df_s.reset_index()
+                            if df_s.empty: continue
+                            df_s.columns = ["date", "open", "high", "low", "close", "volume"]
+                            df_s["code"] = ticker
+                            dfs_to_insert.append(df_s[["code", "date", "open", "high", "low", "close", "volume"]])
                     
-                    # --- 調整基準是正: 重なる日付で既存行と新規取得のclose比が
-                    # 1からずれていれば分割・配当で調整基準が変わったとみなし、
-                    # その銘柄だけ2年分を再取得して既存行を置き換える。
-                    # 冪等性: 置換後は重なり比が1になるため再実行で再置換しない。
-                    # 古い価格の上書き防止: 再取得の最新日が既存最新日より古い場合は置換しない。
-                    refresh = []
-                    for df_s in dfs_to_insert:
-                        code = df_s["code"].iloc[0]
-                        existing = conn.execute(
-                            "SELECT date, close FROM prices WHERE code = ?", [code]).df()
-                        if existing.empty:
-                            continue
-                        m = df_s.merge(existing, on="date", suffixes=("_new", "_old"))
-                        m = m[(m["close_old"] > 0) & (m["close_new"] > 0)]
-                        if len(m) >= 2:
-                            ratio = (m["close_new"] / m["close_old"]).median()
-                            if abs(ratio - 1.0) > 1e-6:
-                                refresh.append(code)
-                    for code in refresh:
-                        full = yf.download(code, period="2y", auto_adjust=True,
-                                           progress=False, timeout=15)
-                        if full is None or full.empty:
-                            continue
-                        if isinstance(full.columns, pd.MultiIndex):
-                            full.columns = full.columns.get_level_values(0)
-                        if "Adj Close" in full.columns:
-                            full = full.drop(columns=["Adj Close"])
-                        full = full.dropna().reset_index()
-                        full.columns = ["date", "open", "high", "low", "close", "volume"]
-                        full["code"] = code
-                        full = full.drop_duplicates(subset=["code", "date"], keep="last")
-                        db_max = conn.execute(
-                            "SELECT MAX(date) FROM prices WHERE code = ?", [code]).fetchone()[0]
-                        if db_max is not None and pd.Timestamp(full["date"].max()) < pd.Timestamp(db_max):
-                            continue
-                        conn.execute("BEGIN TRANSACTION")
-                        try:
-                            conn.execute("DELETE FROM prices WHERE code = ?", [code])
-                            conn.register("tmp_full", full[["code", "date", "open", "high", "low", "close", "volume"]])
-                            conn.execute("INSERT INTO prices SELECT * FROM tmp_full ON CONFLICT DO NOTHING")
-                            conn.unregister("tmp_full")
-                            conn.execute("COMMIT")
-                        except Exception:
-                            conn.execute("ROLLBACK")
-                            raise
-                    if dfs_to_insert:
-                        merged = pd.concat(dfs_to_insert).drop_duplicates(
-                            subset=["code", "date"], keep="last")
-                        conn.register("tmp_df", merged)
-                        conn.execute("INSERT INTO prices SELECT * FROM tmp_df ON CONFLICT DO NOTHING")
-                        conn.unregister("tmp_df")
-                    time.sleep(2.0) # レートリミット回避のため待機時間を延長
-                except Exception as e:
-                    logger.error(f"Batch processing error at index {i}: {e}")
+                        # --- 調整基準是正: 重なる日付で既存行と新規取得のclose比が
+                        # 1からずれていれば分割・配当で調整基準が変わったとみなし、
+                        # その銘柄だけ2年分を再取得して既存行を置き換える。
+                        # 冪等性: 置換後は重なり比が1になるため再実行で再置換しない。
+                        # 古い価格の上書き防止: 再取得の最新日が既存最新日より古い場合は置換しない。
+                        refresh = []
+                        for df_s in dfs_to_insert:
+                            code = df_s["code"].iloc[0]
+                            existing = conn.execute(
+                                "SELECT date, close FROM prices WHERE code = ?", [code]).df()
+                            if existing.empty:
+                                continue
+                            m = df_s.merge(existing, on="date", suffixes=("_new", "_old"))
+                            m = m[(m["close_old"] > 0) & (m["close_new"] > 0)]
+                            if len(m) >= 2:
+                                ratio = (m["close_new"] / m["close_old"]).median()
+                                if abs(ratio - 1.0) > 1e-6:
+                                    refresh.append(code)
+                        for code in refresh:
+                            full = yf.download(code, period="2y", auto_adjust=True,
+                                               progress=False, timeout=15)
+                            if full is None or full.empty:
+                                continue
+                            if isinstance(full.columns, pd.MultiIndex):
+                                full.columns = full.columns.get_level_values(0)
+                            if "Adj Close" in full.columns:
+                                full = full.drop(columns=["Adj Close"])
+                            full = full.dropna().reset_index()
+                            full.columns = ["date", "open", "high", "low", "close", "volume"]
+                            full["code"] = code
+                            full = full.drop_duplicates(subset=["code", "date"], keep="last")
+                            db_max = conn.execute(
+                                "SELECT MAX(date) FROM prices WHERE code = ?", [code]).fetchone()[0]
+                            if db_max is not None and pd.Timestamp(full["date"].max()) < pd.Timestamp(db_max):
+                                continue
+                            conn.execute("BEGIN TRANSACTION")
+                            try:
+                                conn.execute("DELETE FROM prices WHERE code = ?", [code])
+                                conn.register("tmp_full", full[["code", "date", "open", "high", "low", "close", "volume"]])
+                                conn.execute("INSERT INTO prices SELECT * FROM tmp_full ON CONFLICT DO NOTHING")
+                                conn.unregister("tmp_full")
+                                conn.execute("COMMIT")
+                            except Exception:
+                                conn.execute("ROLLBACK")
+                                raise
+                        if dfs_to_insert:
+                            merged = pd.concat(dfs_to_insert).drop_duplicates(
+                                subset=["code", "date"], keep="last")
+                            conn.register("tmp_df", merged)
+                            conn.execute("INSERT INTO prices SELECT * FROM tmp_df ON CONFLICT DO NOTHING")
+                            conn.unregister("tmp_df")
+                        time.sleep(2.0) # レートリミット回避のため待機時間を延長
+                    except Exception as e:
+                        logger.error(f"Batch processing error at index {i}: {e}")
 
     def load_all_data(self, symbols_df: pd.DataFrame) -> Dict[str, pd.DataFrame]:
         tickers = symbols_df["Ticker"].tolist()
