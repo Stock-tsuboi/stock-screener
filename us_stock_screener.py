@@ -1694,14 +1694,23 @@ class USStockScreener:
         # 履歴管理 (JSTで記録)
         jst = timezone(timedelta(hours=9))
         today_jst = datetime.now(jst).date()
-        history_df = pd.DataFrame(columns=["date", "symbol", "highest_price", "entry_price"])
+        history_cols = ["date", "symbol", "highest_price", "entry_price",
+                        "status", "exit_date", "exit_reason", "exit_price"]
+        history_df = pd.DataFrame(columns=history_cols)
         if os.path.exists(Config.HISTORY_PATH):
             history_df = pd.read_csv(Config.HISTORY_PATH)
             history_df["date"] = pd.to_datetime(history_df["date"]).dt.date
+            # 後方互換: 旧形式（4列）の既存行は監視中として読み替える
+            for col in history_cols:
+                if col not in history_df.columns:
+                    history_df[col] = None
+            history_df["status"] = history_df["status"].fillna("監視中")
+            history_df = history_df[history_cols]
 
         # 売りシグナル・トレールストップ
         if not history_df.empty and not sell_results.empty:
-            monitored = history_df[history_df["date"] < today_jst].merge(sell_results, on='symbol', how='inner')
+            active = history_df[(history_df["date"] < today_jst) & (history_df["status"] == "監視中")]
+            monitored = active.merge(sell_results, on='symbol', how='inner')
             if not monitored.empty:
                 # タイムストップ（保有期間経過）判定
                 monitored['holding_days'] = (today_jst - monitored['date']).apply(lambda x: x.days)
@@ -1722,11 +1731,20 @@ class USStockScreener:
                         elif s_row['ret1'] < -0.07: reason = f"急落({s_row['ret1']:.1%})"
                         
                         msg.append(f"・{s_row['symbol']} 価格:${s_row['Close']:.2f} ({reason})")
-                    history_df = history_df[~history_df['symbol'].isin(to_sell['symbol'])]
+                        # 履歴は削除せず、終了として記録する（冪等性: 終了行は再監視されない）
+                        mask = ((history_df['symbol'] == s_row['symbol'])
+                                & (history_df['status'] == "監視中")
+                                & (history_df['date'] < today_jst))
+                        history_df.loc[mask, "status"] = "終了"
+                        history_df.loc[mask, "exit_date"] = today_jst
+                        history_df.loc[mask, "exit_reason"] = reason
+                        history_df.loc[mask, "exit_price"] = s_row['Close']
 
         if not buy_results.empty:
             new_recs = pd.DataFrame({"date": [today_jst]*len(buy_results), "symbol": buy_results["symbol"].tolist(), 
-                                     "highest_price": buy_results["Close"].tolist(), "entry_price": buy_results["Close"].tolist()})
+                                     "highest_price": buy_results["Close"].tolist(), "entry_price": buy_results["Close"].tolist(),
+                                     "status": ["監視中"]*len(buy_results), "exit_date": [None]*len(buy_results),
+                                     "exit_reason": [None]*len(buy_results), "exit_price": [None]*len(buy_results)})
             history_df = pd.concat([history_df, new_recs]).drop_duplicates(subset=["date", "symbol"])
         
         history_df.to_csv(Config.HISTORY_PATH, index=False)
