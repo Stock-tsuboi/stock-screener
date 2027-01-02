@@ -1712,6 +1712,14 @@ class USStockScreener:
             active = history_df[(history_df["date"] < today_jst) & (history_df["status"] == "監視中")]
             monitored = active.merge(sell_results, on='symbol', how='inner')
             if not monitored.empty:
+                # highest_priceを当日価格でmax更新してから判定する（冪等: maxのため再実行で変わらない）
+                price_col = 'High' if 'High' in monitored.columns else 'Close'
+                monitored['highest_price'] = monitored[['highest_price', price_col]].max(axis=1)
+                for _, m_row in monitored.iterrows():
+                    mask = ((history_df['symbol'] == m_row['symbol'])
+                            & (history_df['status'] == "監視中")
+                            & (history_df['date'] < today_jst))
+                    history_df.loc[mask, 'highest_price'] = history_df.loc[mask, 'highest_price'].clip(lower=m_row[price_col])
                 # タイムストップ（保有期間経過）判定
                 monitored['holding_days'] = (today_jst - monitored['date']).apply(lambda x: x.days)
                 monitored['is_time_stop'] = monitored['holding_days'] >= Config.MAX_HOLDING_DAYS
